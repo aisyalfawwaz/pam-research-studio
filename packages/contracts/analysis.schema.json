@@ -64,11 +64,12 @@
           "tea",
           "cf",
           "rcb",
-          "atp"
+          "atp",
+          "sparse"
         ],
         "type": "string"
       },
-      "maxItems": 5,
+      "maxItems": 6,
       "minItems": 1,
       "title": "Methods",
       "type": "array"
@@ -135,6 +136,20 @@
       "minimum": -0.15,
       "title": "Atp Plane Z M",
       "type": "number"
+    },
+    "sparse_penalty": {
+      "default": 0.08,
+      "maximum": 0.9,
+      "minimum": 0.001,
+      "title": "Sparse Penalty",
+      "type": "number"
+    },
+    "sparse_iterations": {
+      "default": 80,
+      "maximum": 200,
+      "minimum": 10,
+      "title": "Sparse Iterations",
+      "type": "integer"
     }
   },
   "title": "ReconstructionOptions",

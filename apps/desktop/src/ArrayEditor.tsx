@@ -1,7 +1,104 @@
+import { useState } from "react";
 import { NumericProperty } from "./InstrumentControls";
-import { arrayList } from "./arrayGeometry";
+import { arrayList, fitElements, localElements } from "./arrayGeometry";
 import type { ArrayModel } from "./arrayGeometry";
 import type { Config } from "../../../packages/contracts";
+
+function CoordinateTable({
+  points,
+  maximum,
+  minimum,
+  onApply,
+}: {
+  points: [number, number][];
+  maximum: number;
+  minimum: number;
+  onApply: (positions: [number, number][]) => void;
+}) {
+  const [draft, setDraft] = useState<string>();
+  const [error, setError] = useState("");
+  return (
+    <div className="geometry-table">
+      <label htmlFor="receiver-coordinate-table">Local x, z (mm)</label>
+      <textarea
+        id="receiver-coordinate-table"
+        spellCheck={false}
+        rows={6}
+        value={
+          draft ??
+          points
+            .map((pair) =>
+              pair.map((x) => Number((x * 1000).toFixed(6))).join(", "),
+            )
+            .join("\n")
+        }
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setError("");
+        }}
+        aria-describedby="receiver-coordinate-help"
+      />
+      <small id="receiver-coordinate-help">
+        Paste one x,z pair per line. Row order is channel order.
+      </small>
+      {error && (
+        <div className="property-validation" role="alert">
+          {error}
+        </div>
+      )}
+      <button
+        disabled={draft === undefined}
+        onClick={() => {
+          const lines = (draft ?? "")
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean);
+          if (lines.length < minimum || lines.length > maximum) {
+            setError(`Enter ${minimum} to ${maximum} element rows.`);
+            return;
+          }
+          const parsed = lines.map((line) =>
+            line.includes(",")
+              ? line.split(",").map((field) => field.trim())
+              : line.split(/\s+/),
+          );
+          const invalid = parsed.findIndex(
+            (row) =>
+              row.length !== 2 ||
+              row.some(
+                (v) =>
+                  !v ||
+                  !Number.isFinite(Number(v)) ||
+                  Math.abs(Number(v)) > 150,
+              ),
+          );
+          if (invalid !== -1) {
+            setError(
+              `Row ${invalid + 1} needs two finite coordinates within ±150 mm.`,
+            );
+            return;
+          }
+          const coordinates = parsed.map(([x, z]): [number, number] => [
+            Number(x) / 1000,
+            Number(z) / 1000,
+          ]);
+          if (
+            new Set(
+              coordinates.map((p) => p.map((d) => Math.round(d * 1e10)).join()),
+            ).size !== coordinates.length
+          ) {
+            setError("Each channel needs a distinct element position.");
+            return;
+          }
+          onApply(coordinates);
+          setDraft(undefined);
+        }}
+      >
+        Apply coordinates
+      </button>
+    </div>
+  );
+}
 export function ArrayEditor({
   cfg,
   onChange,
@@ -16,17 +113,27 @@ export function ArrayEditor({
   const arrays = arrayList(cfg),
     index = Math.min(selected, arrays.length - 1),
     a = arrays[index];
-  const commit = (next: ArrayModel[]) =>
+  const maxElements = 1024 - (cfg.channels - a.elements);
+  const isCustom = a.shape === "custom";
+  const curved = a.radius_m !== undefined;
+  const local = localElements(a);
+  const fitsCustom = local.every(
+    ([x, z]) => Math.abs(x) <= 0.15 && Math.abs(z) <= 0.15,
+  );
+  const preview = fitElements(local, 180, 42);
+  const commit = (next: ArrayModel[]) => {
+    const channels = next.reduce((sum, a) => sum + a.elements, 0);
+    const changed =
+      next.length !== arrays.length ||
+      next.some((array, i) => array.elements !== arrays[i]?.elements);
     onChange({
       ...cfg,
       arrays: next,
-      channels: next.reduce((s, a) => s + a.elements, 0),
-      active_channels:
-        next.reduce((s, a) => s + a.elements, 0) !== cfg.channels ||
-        next.length !== arrays.length
-          ? null
-          : cfg.active_channels,
+      channels,
+      active_channels: changed ? null : cfg.active_channels,
+      receiver_offsets_m: changed ? undefined : cfg.receiver_offsets_m,
     });
+  };
   const edit = (patch: Partial<ArrayModel>) =>
     commit(arrays.map((a, i) => (i === index ? { ...a, ...patch } : a)));
   return (
@@ -97,23 +204,121 @@ export function ArrayEditor({
           Remove array
         </button>
       </div>
-      <NumericProperty
-        label="Array elements"
-        value={a.elements}
-        min={arrays.length === 1 ? 4 : 2}
-        max={1024 - (cfg.channels - a.elements)}
-        step={1}
-        onChange={(v) => edit({ elements: v })}
-      />
-      <NumericProperty
-        label="Array pitch"
-        unit="mm"
-        value={a.pitch_m * 1000}
-        min={0.05}
-        max={2}
-        step={0.05}
-        onChange={(v) => edit({ pitch_m: v / 1000 })}
-      />
+      <div className="select-property property-row">
+        <label htmlFor="receive-array-shape">Element layout</label>
+        <select
+          id="receive-array-shape"
+          value={a.shape ?? "linear"}
+          onChange={(event) => {
+            const shape = event.target.value as ArrayModel["shape"];
+            if (shape === "custom") {
+              edit({ shape, radius_m: undefined, element_xz_m: local });
+            } else {
+              const radius_m =
+                shape === "linear"
+                  ? undefined
+                  : (a.radius_m ??
+                    Math.max(0.015, ((a.elements - 1) * a.pitch_m) / Math.PI));
+              edit({
+                shape: shape === "linear" ? undefined : shape,
+                radius_m,
+                element_xz_m: undefined,
+              });
+            }
+          }}
+        >
+          <option value="linear">Linear</option>
+          <option value="concave">Concave arc</option>
+          <option value="convex">Convex arc</option>
+          <option value="custom" disabled={!fitsCustom}>
+            Custom coordinates
+          </option>
+        </select>
+      </div>
+      {!fitsCustom && (
+        <p className="property-note">
+          Reduce the aperture before converting to custom coordinates (±150 mm
+          per axis).
+        </p>
+      )}
+      <div className="geometry-preview">
+        <svg
+          viewBox="0 0 200 62"
+          role="img"
+          aria-label={`${a.shape ?? "linear"} receive element layout, local frame`}
+        >
+          <path className="geometry-axis" d="M10 31H190M100 10V52" />
+          <g transform="translate(10 10)">
+            {!isCustom && (
+              <polyline
+                className="geometry-profile"
+                points={preview.join(" ")}
+              />
+            )}
+            {preview.map(([x, z], i) => (
+              <circle
+                className="geometry-element"
+                key={i}
+                cx={x}
+                cy={z}
+                r={preview.length > 80 ? 0.8 : 2}
+              />
+            ))}
+          </g>
+        </svg>
+        <span>{a.elements} elements · local x–z</span>
+      </div>
+      {isCustom ? (
+        <CoordinateTable
+          key={index}
+          points={local}
+          minimum={arrays.length === 1 ? 4 : 2}
+          maximum={maxElements}
+          onApply={(element_xz_m) =>
+            edit({ element_xz_m, elements: element_xz_m.length })
+          }
+        />
+      ) : (
+        <>
+          <NumericProperty
+            label="Array elements"
+            value={a.elements}
+            min={arrays.length === 1 ? 4 : 2}
+            max={Math.min(
+              maxElements,
+              curved
+                ? Math.floor((Math.PI * a.radius_m!) / a.pitch_m) + 1
+                : maxElements,
+            )}
+            step={1}
+            onChange={(v) => edit({ elements: v })}
+          />
+          <NumericProperty
+            label="Array pitch"
+            unit="mm"
+            value={a.pitch_m * 1000}
+            min={0.05}
+            max={
+              curved
+                ? Math.min(2, (Math.PI * a.radius_m! * 1000) / (a.elements - 1))
+                : 2
+            }
+            step={0.05}
+            onChange={(v) => edit({ pitch_m: v / 1000 })}
+          />
+          {curved && (
+            <NumericProperty
+              label="Arc radius"
+              unit="mm"
+              value={a.radius_m! * 1000}
+              min={Math.max(1, ((a.elements - 1) * a.pitch_m * 1000) / Math.PI)}
+              max={1000}
+              step={0.1}
+              onChange={(v) => edit({ radius_m: v / 1000 })}
+            />
+          )}
+        </>
+      )}
       <NumericProperty
         label="Array centre x"
         unit="mm"
@@ -142,18 +347,30 @@ export function ArrayEditor({
         onChange={(v) => edit({ angle_deg: v })}
       />
       <div className="read-property">
-        <span>Centre-to-centre aperture</span>
-        <span>{((a.elements - 1) * a.pitch_m * 1000).toFixed(2)} mm</span>
+        <span>{curved ? "End-to-end chord" : "Local x span"}</span>
+        <span>
+          {(
+            (Math.max(...local.map(([x]) => x)) -
+              Math.min(...local.map(([x]) => x))) *
+            1000
+          ).toFixed(2)}{" "}
+          mm
+        </span>
       </div>
-      <NumericProperty
-        label="Array aperture"
-        unit="mm"
-        value={(a.elements - 1) * a.pitch_m * 1000}
-        min={(a.elements - 1) * 0.05}
-        max={(a.elements - 1) * 2}
-        step={0.1}
-        onChange={(v) => edit({ pitch_m: v / 1000 / (a.elements - 1) })}
-      />
+      {!isCustom && (
+        <NumericProperty
+          label={curved ? "Array arc length" : "Array aperture"}
+          unit="mm"
+          value={(a.elements - 1) * a.pitch_m * 1000}
+          min={(a.elements - 1) * 0.05}
+          max={Math.min(
+            (a.elements - 1) * 2,
+            curved ? Math.PI * a.radius_m! * 1000 : Infinity,
+          )}
+          step={0.1}
+          onChange={(v) => edit({ pitch_m: v / 1000 / (a.elements - 1) })}
+        />
+      )}
       <div className="read-property">
         <span>Layout</span>
         <span>
@@ -161,10 +378,9 @@ export function ArrayEditor({
         </span>
       </div>
       <p className="property-note">
-        Drag an array in Scene to position it. Positive angle rotates toward +z.
-        Point receivers; no transmit steering or finite-element directivity. Up
-        to 1024 total channels. Large arrays increase CPU time and acoustic
-        domain size.
+        Drag the array in Scene to position it. Positive angle rotates toward
+        +z. Concave edges bend toward local +z. The model uses passive point
+        receivers, with up to 1024 channels across all arrays.
       </p>
     </div>
   );

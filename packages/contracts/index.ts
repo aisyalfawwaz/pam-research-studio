@@ -49,6 +49,7 @@ export const arrayKinds = [
   "cf",
   "rcb",
   "atp",
+  "sparse",
   "difference",
 ] as const;
 export type ArrayKind = (typeof arrayKinds)[number];
@@ -141,8 +142,31 @@ export const configSchema = z
             x_m: z.number().min(-0.1).max(0.1),
             z_m: z.number().min(-0.1).max(0.15),
             angle_deg: z.number().min(-180).max(180),
+            shape: z.enum(["linear", "concave", "convex", "custom"]).optional(),
+            radius_m: z.number().min(0.001).max(1).optional(),
+            element_xz_m: z
+              .array(
+                z.tuple([
+                  z.number().min(-0.15).max(0.15),
+                  z.number().min(-0.15).max(0.15),
+                ]),
+              )
+              .max(1024)
+              .optional(),
           })
-          .strict(),
+          .strict()
+          .refine((a) => {
+            const curved = a.shape === "concave" || a.shape === "convex";
+            if (curved !== (a.radius_m !== undefined)) return false;
+            if (
+              a.radius_m !== undefined &&
+              (a.elements - 1) * a.pitch_m > Math.PI * a.radius_m
+            )
+              return false;
+            if (a.shape === "custom")
+              return a.element_xz_m?.length === a.elements;
+            return a.element_xz_m === undefined;
+          }, "Array shape, radius and channel table must agree"),
       )
       .min(1)
       .max(8)
@@ -249,7 +273,8 @@ export function captureConfig(cfg: Config) {
   if (!result.ct) delete result.ct;
   return result;
 }
-export const methodKeys = ["das", "tea", "cf", "rcb", "atp"] as const;
+export const standardMethodKeys = ["das", "tea", "cf", "rcb", "atp"] as const;
+export const methodKeys = [...standardMethodKeys, "sparse"] as const;
 export type Method = (typeof methodKeys)[number];
 export const analysisSchema = z
   .object({
@@ -273,7 +298,7 @@ export const analysisSchema = z
       .max(1024)
       .nullable()
       .optional(),
-    methods: z.array(z.enum(methodKeys)).min(1).max(5),
+    methods: z.array(z.enum(methodKeys)).min(1).max(6),
     cf_exponent: z.number().min(0).max(4),
     rcb_radius: z.number().min(0).lt(1),
     rcb_loading: z.number().min(1e-8).max(0.1),
@@ -283,6 +308,8 @@ export const analysisSchema = z
     atp_emission_s: z.number().min(-100e-6).max(200e-6),
     atp_window_s: z.number().min(0.1e-6).max(20e-6),
     atp_plane_z_m: z.number().min(-0.15).max(0.15),
+    sparse_penalty: z.number().min(0.001).max(0.9).optional(),
+    sparse_iterations: z.number().int().min(10).max(200).optional(),
   })
   .strict()
   .refine(
@@ -290,6 +317,10 @@ export const analysisSchema = z
     "Duplicate method",
   );
 export type Analysis = z.infer<typeof analysisSchema>;
+export const sparseDefaults = {
+  sparse_penalty: 0.08,
+  sparse_iterations: 80,
+} as const;
 export const peakSettingsSchema = z
   .object({
     threshold_db: z.number().min(-80).max(0),
@@ -349,6 +380,7 @@ export const methodLabels: Record<Method, string> = {
   cf: "CF-DAS",
   rcb: "RCB",
   atp: "ATP",
+  sparse: "Sparse L1",
 };
 export interface Job {
   study_id?: string;

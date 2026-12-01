@@ -13,7 +13,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { writeFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { z } from "zod";
 import {
   studyRequestSchema,
@@ -27,6 +27,7 @@ import {
 import {
   actions,
   arrayKinds,
+  methodKeys,
   configSchema,
   benchmarkRequestSchema,
   benchmarkSettingsSchema,
@@ -47,9 +48,24 @@ let splash: BrowserWindow | null = null;
 let sidecar: ChildProcessWithoutNullStreams | null = null;
 let port = 0;
 const token = randomBytes(32).toString("hex");
-const devURL = process.env.PAM_DEV_URL;
-if (devURL && devURL !== "http://127.0.0.1:5173")
-  throw new Error("Invalid development origin");
+const devURL = app.isPackaged ? undefined : process.env.PAM_DEV_URL;
+if (devURL) {
+  const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(devURL);
+  if (
+    !match ||
+    match[0] !== devURL ||
+    Number(match[1]) < 1024 ||
+    Number(match[1]) > 65535
+  )
+    throw new Error(
+      "Invalid development origin. Use the loopback URL from the PAM launcher.",
+    );
+  if (!app.commandLine.hasSwitch("user-data-dir")) {
+    const profile = path.join(app.getPath("userData"), "development", match[1]);
+    mkdirSync(profile, { recursive: true });
+    app.setPath("userData", profile);
+  }
+}
 const rendererURL = devURL || "app://studio/index.html";
 
 function checkSender(event: Electron.IpcMainInvokeEvent) {
@@ -153,7 +169,7 @@ function registerIPC() {
           "video/webm;codecs=vp8",
           "video/webm",
         ]),
-        method: z.enum(["das", "tea", "cf", "rcb", "atp"]),
+        method: z.enum(methodKeys),
         physical_time_range_s: z.tuple([
           z.number().finite(),
           z.number().finite(),

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { configSchema, analysisSchema, methodKeys } from "./index";
+import {
+  configSchema,
+  analysisSchema,
+  methodKeys,
+  standardMethodKeys,
+} from "./index";
 
 export const blockKinds = [
   "drive",
@@ -159,7 +164,7 @@ export const workflowRequestSchema = z
 export type Pipeline = "analytic" | "jwave" | "jbubble" | "coupled";
 export function makeWorkflow(
   pipeline: Pipeline = "analytic",
-  methods: readonly (typeof methodKeys)[number][] = methodKeys,
+  methods: readonly (typeof methodKeys)[number][] = standardMethodKeys,
   conditioning = false,
   withCT = false,
 ): Workflow {

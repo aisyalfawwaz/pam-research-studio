@@ -4,7 +4,8 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .methods import ReconstructionOptions
+from .geometry import irregular_aperture, receivers
+from .methods import Method, ReconstructionOptions
 from .models import (
     BubbleSettings,
     Config,
@@ -57,7 +58,7 @@ class Node(StrictModel):
     x: float = Field(ge=-4000, le=8000)
     y: float = Field(ge=-4000, le=8000)
     label: str = Field(default="", max_length=60)
-    method: Literal["das", "tea", "cf", "rcb", "atp"] = "das"
+    method: Method = "das"
 
 
 class Edge(StrictModel):
@@ -195,18 +196,20 @@ def compile_graph(body):
         from .jwave_adapter import plan
 
         plan(cfg)
-    if (
-        cfg.arrays
-        and len(cfg.arrays) > 1
-        and "rcb" in methods
-        and len(cfg.active_channels or range(cfg.channels)) > 64
-    ):
-        raise ValueError(
-            "RCB on multiple arrays requires at most 64 active channels; edit the receiver mask or remove RCB"
-        )
     options = ReconstructionOptions.model_validate(
         {**body.options.model_dump(), "methods": methods}
     )
+    channels = cfg.active_channels or list(range(cfg.channels))
+    if "rcb" in methods and len(channels) > 64:
+        model = cfg
+        if options.assumed_receiver_offsets_m is not None:
+            model = Config.model_validate(
+                cfg.model_dump() | {"receiver_offsets_m": options.assumed_receiver_offsets_m}
+            )
+        if irregular_aperture(cfg, receivers(model)[channels]):
+            raise ValueError(
+                "RCB on multiple arrays or irregular geometry requires at most 64 active channels; edit the receiver mask or remove RCB"
+            )
     if cfg.coupling and options.atp_timing_known:
         from .coupling import filter_spec
 

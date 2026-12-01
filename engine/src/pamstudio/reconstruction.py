@@ -4,9 +4,9 @@ from time import perf_counter
 import numpy as np
 from scipy.signal import hilbert
 
+from .geometry import irregular_aperture, receivers
 from .methods import ReconstructionOptions
 from .models import Config
-from .physics import receivers
 from .robust import robust_steering
 
 
@@ -143,14 +143,11 @@ def reconstruct(
                 "ATP window requires at least three temporal samples; reduce gate stride"
             )
     subarray = min(options.rcb_subarray, len(channels))
-    delta = np.diff(positions[channels], axis=0)
-    irregular = bool(cfg.arrays and len(cfg.arrays) > 1) or not np.allclose(
-        delta, delta[0], rtol=1e-6, atol=1e-10
-    )
+    irregular = irregular_aperture(cfg, positions[channels])
     if irregular and "rcb" in selected:
         if len(channels) > 64:
             raise ValueError(
-                "RCB on multiple arrays supports up to 64 active channels; select an aperture mask or another method"
+                "RCB on multiple arrays or irregular geometry supports up to 64 active channels; select an aperture mask or another method"
             )
         subarray = len(channels)
     covariance_terms = len(points) * len(channels) * len(gate) * subarray**2
@@ -180,7 +177,7 @@ def reconstruct(
             rcb_covariance_terms_upper_bound=covariance_terms,
         )
         diagnostics["rcb_spatial_smoothing"] = (
-            "disabled: full covariance for multiple arrays"
+            "disabled: full covariance for irregular geometry"
             if irregular
             else "contiguous uniform subarrays"
         )
@@ -195,7 +192,9 @@ def reconstruct(
     chunk = max(1, min(64, (32 * 1024**2) // scratch_per_pixel)) if analytic is not None else 64
     diagnostics["pixel_batch_size"] = chunk
     diagnostics["scratch_target_bytes"] = 32 * 1024**2
-    for start in range(0, len(points), chunk):
+    temporal_points = len(points) if any(method != "sparse" for method in selected) else 0
+    temporal_progress = 0.65 if "sparse" in selected else 1.0
+    for start in range(0, temporal_points, chunk):
         check_cancel()
         block = points[start : start + chunk]
         distances = np.linalg.norm(block[:, None, :] - positions[None, channels, :], axis=2)
@@ -302,11 +301,32 @@ def reconstruct(
                     * scale
                 )
             outputs["atp"][where] = np.trapezoid((atp_sum / len(channels)) ** 2, offset, axis=1)
-        progress(min(1, (start + len(block)) / len(points)))
+        progress(temporal_progress * (start + len(block)) / len(points))
         if frame_callback is not None and (
             start % (chunk * 4) == 0 or start + len(block) >= len(points)
         ):
-            frame_callback(outputs, start + len(block))
+            frame_callback(
+                {key: output for key, output in outputs.items() if key != "sparse"},
+                start + len(block),
+            )
+    if "sparse" in selected:
+        from .sparse import sparse_map
+
+        start = temporal_progress if temporal_points else 0.0
+        outputs["sparse"], diagnostics["sparse"] = sparse_map(
+            rf[:, channels],
+            points,
+            positions[channels],
+            model_cfg,
+            options,
+            medium,
+            check_cancel,
+            lambda value: progress(start + (1 - start) * value),
+        )
+        if not outputs["sparse"].max() > 0:
+            raise ValueError("Sparse PAM found no positive source power at the configured carrier")
+        if frame_callback is not None:
+            frame_callback(outputs, len(points))
     if any(not np.isfinite(image).all() or not image.max() > 0 for image in outputs.values()):
         raise ValueError(
             "No finite nonzero signal in reconstruction gate; inspect RF and source-time bounds"

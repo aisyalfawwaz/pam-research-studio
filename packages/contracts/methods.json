@@ -41,5 +41,14 @@
     "unit": "a.u.^2 s",
     "definition": "integral over calibrated emission-time window of (mean_m s_m(u+distance_m/c))^2 du; optional axial plane-wave excitation time",
     "reference": "Davies et al. (2021), DOI 10.1109/TUFFC.2020.3026165; source-emitter/plane-wave variants"
+  },
+  "sparse": {
+    "method_id": "pam.sparse.cross_spectral_l1",
+    "method_version": "1.0.0",
+    "status": "experimental",
+    "quantity": "estimated_single_bin_source_power",
+    "unit": "a.u.^2",
+    "definition": "Nonnegative L1-regularized fit to off-diagonal receive cross spectra, using column-normalized steering and FISTA",
+    "reference": "Beck and Teboulle (2009), DOI 10.1137/080716542 (optimizer)"
   }
 }

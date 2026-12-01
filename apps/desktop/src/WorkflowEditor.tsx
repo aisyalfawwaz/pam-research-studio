@@ -10,6 +10,7 @@ import {
   Minus,
   Move,
   Settings2,
+  Rows3,
 } from "lucide-react";
 import {
   ports,
@@ -22,8 +23,11 @@ import type {
   Pipeline,
   Workflow,
 } from "../../../packages/contracts/workflow";
+import type { Config } from "../../../packages/contracts";
 import {
   methodKeys,
+  standardMethodKeys,
+  methodLabels,
   bubbleDefaults,
   jwaveDefaults,
   configSchema,
@@ -32,6 +36,7 @@ import {
 import coupledTemplate from "../../../packages/contracts/coupled-template.json";
 import type { Workbench } from "./useWorkbench";
 import { request } from "./useWorkbench";
+import { WorkflowGlyph } from "./WorkflowGlyph";
 const W = 180,
   H = 110;
 const portY = (node: Block, port: string) =>
@@ -39,8 +44,40 @@ const portY = (node: Block, port: string) =>
 const title = (n: Block) =>
   n.label ||
   (n.kind === "reconstruct"
-    ? `${n.method.toUpperCase()} reconstruction`
+    ? `${n.method === "sparse" ? methodLabels.sparse : n.method.toUpperCase()} reconstruction`
     : ports[n.kind].title);
+const paletteGroups = {
+  All: blockKinds,
+  Sources: ["drive", "analytic_source", "bubble", "coupler"],
+  Propagation: ["scene", "ct", "probe", "analytic", "jwave", "monopole"],
+  Analysis: ["dsp", "reconstruct", "rf_scope", "bubble_scope", "map_scope"],
+} as const;
+
+function blockCaption(kind: BlockKind, config: Config | null) {
+  if (!config) return "";
+  switch (kind) {
+    case "drive":
+      return `${Number((config.frequency_hz / 1e6).toPrecision(4))} MHz · ${config.emission_kind}`;
+    case "scene":
+      return `${config.sources.length} emitters`;
+    case "probe":
+      return `${config.arrays?.length ?? 1} arrays · ${config.channels} ch`;
+    case "ct":
+      return config.ct
+        ? `${config.ct.columns} × ${config.ct.rows} px`
+        : "No slice selected";
+    case "bubble":
+      return config.bubble
+        ? `${Number((config.bubble.radius_m * 1e6).toPrecision(4))} µm initial radius`
+        : "";
+    case "reconstruct":
+      return `${config.grid_n} × ${config.grid_n} pixels`;
+    case "rf_scope":
+      return `${config.samples} samples · ${config.channels} ch`;
+    default:
+      return "";
+  }
+}
 export function WorkflowEditor({
   w,
   onInspect,
@@ -62,9 +99,15 @@ export function WorkflowEditor({
   const [view, setView] = useState({ x: 20, y: 20, scale: 0.65 }),
     [pointer, setPointer] = useState({ x: 0, y: 0 }),
     [validation, setValidation] = useState(
-      "Connect a source model, propagation, arrays and reconstruction. Run executes this graph.",
+      "Connect matching ports to pass data between blocks. Double-click a block to open its settings.",
     );
   const [template, setTemplate] = useState<Pipeline>("coupled");
+  const [paletteGroup, setPaletteGroup] =
+    useState<keyof typeof paletteGroups>("All");
+  const [paletteDrag, setPaletteDrag] = useState<BlockKind | null>(null);
+  const [placement, setPlacement] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   const svg = useRef<SVGSVGElement>(null),
     drag = useRef<{ id: string; x: number; y: number; graph: Workflow } | null>(
       null,
@@ -136,8 +179,8 @@ export function WorkflowEditor({
         {
           id,
           kind,
-          x: Math.round(x / 10) * 10,
-          y: Math.round(y / 10) * 10,
+          x: Math.max(-4000, Math.min(8000, Math.round(x / 10) * 10)),
+          y: Math.max(-4000, Math.min(8000, Math.round(y / 10) * 10)),
           label: "",
           method: "das",
         },
@@ -145,6 +188,57 @@ export function WorkflowEditor({
     });
     setSelected(id);
     setEdge(null);
+  };
+  const arrange = () => {
+    const pending = new Set(graph.nodes.map((n) => n.id));
+    const depth = new Map<string, number>();
+    const columns = new Map<number, Block[]>();
+    while (pending.size) {
+      let placed = false;
+      for (const n of graph.nodes) {
+        if (!pending.has(n.id)) continue;
+        const incoming = graph.edges.filter((edge) => edge.target === n.id);
+        if (incoming.some((edge) => pending.has(edge.source))) continue;
+        const column = Math.max(
+          0,
+          ...incoming.map((edge) => (depth.get(edge.source) ?? 0) + 1),
+        );
+        columns.set(column, [...(columns.get(column) ?? []), n]);
+        pending.delete(n.id);
+        depth.set(n.id, column);
+        placed = true;
+      }
+      if (!placed) {
+        setValidation("Remove the connection cycle to arrange this workflow.");
+        return;
+      }
+    }
+    const rows = Math.max(
+      3,
+      Math.min(
+        6,
+        Math.floor((0.65 * (svg.current?.clientHeight || 500)) / 100),
+      ),
+    );
+    const byId = new Map<string, Block>();
+    let x = 40;
+    for (const rank of [...columns.keys()].sort((a, b) => a - b)) {
+      const blocks = columns.get(rank)!;
+      blocks.forEach((n, i) => {
+        byId.set(n.id, {
+          ...n,
+          x: x + Math.floor(i / rows) * 230,
+          y: 40 + (i % rows) * 136,
+        });
+      });
+      x += Math.ceil(blocks.length / rows) * 230;
+    }
+    if (x - 230 > 8000) {
+      setValidation("The workflow exceeds the canvas coordinate range.");
+      return;
+    }
+    commit({ ...graph, nodes: graph.nodes.map((n) => byId.get(n.id)!) });
+    requestAnimationFrame(fit);
   };
   const remove = () => {
     if (w.locked) return;
@@ -256,7 +350,7 @@ export function WorkflowEditor({
     });
     w.setAnalysis({
       ...w.analysis,
-      methods: [...methodKeys],
+      methods: [...standardMethodKeys],
       atp_timing_known: true,
       atp_emission_s: 8e-6,
       atp_window_s: 4e-6,
@@ -355,6 +449,13 @@ export function WorkflowEditor({
           <Maximize2 size={14} />
         </button>
         <button
+          onClick={arrange}
+          disabled={w.locked || graph.nodes.length < 2}
+          title="Arrange from source to results"
+        >
+          <Rows3 size={14} /> Arrange
+        </button>
+        <button
           onClick={() => {
             onExpand();
             setTimeout(fit, 80);
@@ -363,27 +464,54 @@ export function WorkflowEditor({
           Expand canvas
         </button>
       </div>
-      <div className="block-library" aria-label="Simulation block library">
-        {blockKinds.map((kind) => (
-          <button
-            key={kind}
-            draggable={!w.locked}
-            disabled={w.locked}
-            onDragStart={(e) =>
-              e.dataTransfer.setData("application/x-pam-block", kind)
-            }
-            onClick={() =>
-              add(
-                kind,
-                (-view.x + 100) / view.scale,
-                (-view.y + 80) / view.scale,
-              )
-            }
-            title={`${ports[kind].description}. Drag to canvas or click to add.`}
-          >
-            {ports[kind].title}
-          </button>
-        ))}
+      <div className="block-palette">
+        <select
+          aria-label="Block library category"
+          value={paletteGroup}
+          onChange={(event) =>
+            setPaletteGroup(event.target.value as keyof typeof paletteGroups)
+          }
+        >
+          <option value="All">All blocks</option>
+          <option>Sources</option>
+          <option>Propagation</option>
+          <option>Analysis</option>
+        </select>
+        <div className="block-library" aria-label="Simulation block library">
+          {paletteGroups[paletteGroup].map((kind) => (
+            <button
+              key={kind}
+              draggable={!w.locked}
+              disabled={w.locked}
+              onDragStart={(e) => {
+                e.dataTransfer.setData("application/x-pam-block", kind);
+                e.dataTransfer.effectAllowed = "copy";
+                setPaletteDrag(kind);
+              }}
+              onDragEnd={() => {
+                setPaletteDrag(null);
+                setPlacement(null);
+              }}
+              onClick={() =>
+                add(
+                  kind,
+                  (-view.x + 100) / view.scale,
+                  (-view.y + 80) / view.scale,
+                )
+              }
+              title={`${ports[kind].description}. Drag to canvas or click to add.`}
+            >
+              <svg
+                viewBox="0 0 51 36"
+                className={`workflow-glyph glyph-${ports[kind].output || "scope"}`}
+                aria-hidden="true"
+              >
+                <WorkflowGlyph kind={kind} config={w.config} />
+              </svg>
+              {ports[kind].title}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="workflow-canvas">
         <svg
@@ -393,7 +521,16 @@ export function WorkflowEditor({
           role="application"
           aria-label="Simulation workflow canvas"
           tabIndex={0}
-          onDragOver={(e) => e.preventDefault()}
+          onDragOver={(e) => {
+            if (!paletteDrag || w.locked) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            setPlacement(point(e.clientX, e.clientY));
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null))
+              setPlacement(null);
+          }}
           onDrop={(e) => {
             e.preventDefault();
             const kind = e.dataTransfer.getData(
@@ -403,6 +540,8 @@ export function WorkflowEditor({
               const p = point(e.clientX, e.clientY);
               add(kind, p.x, p.y);
             }
+            setPaletteDrag(null);
+            setPlacement(null);
           }}
           onWheel={(e) => {
             if (e.ctrlKey) {
@@ -436,22 +575,26 @@ export function WorkflowEditor({
             setPointer(p);
             if (drag.current) {
               const d = drag.current;
+              const x = Math.max(
+                -4000,
+                Math.min(8000, Math.round((p.x - d.x) / 10) * 10),
+              );
+              const y = Math.max(
+                -4000,
+                Math.min(8000, Math.round((p.y - d.y) / 10) * 10),
+              );
+              const moving = graph.nodes.find((n) => n.id === d.id);
+              if (!moving || (moving.x === x && moving.y === y)) return;
+              if (history.current.past.at(-1) !== d.graph) {
+                history.current = {
+                  past: [...history.current.past.slice(-49), d.graph],
+                  future: [],
+                };
+              }
               setGraph({
                 ...graph,
                 nodes: graph.nodes.map((n) =>
-                  n.id === d.id
-                    ? {
-                        ...n,
-                        x: Math.max(
-                          -4000,
-                          Math.min(8000, Math.round((p.x - d.x) / 10) * 10),
-                        ),
-                        y: Math.max(
-                          -4000,
-                          Math.min(8000, Math.round((p.y - d.y) / 10) * 10),
-                        ),
-                      }
-                    : n,
+                  n.id === d.id ? { ...n, x, y } : n,
                 ),
               });
             } else if (pan.current) {
@@ -517,6 +660,21 @@ export function WorkflowEditor({
           }}
         >
           <defs>
+            <filter
+              id="workflow-block-shadow"
+              x="-12%"
+              y="-14%"
+              width="124%"
+              height="134%"
+            >
+              <feDropShadow
+                dx="0"
+                dy="3"
+                stdDeviation="3.5"
+                floodColor="#0f172a"
+                floodOpacity="0.12"
+              />
+            </filter>
             <pattern
               id="workflow-grid"
               width={20 * view.scale}
@@ -525,20 +683,48 @@ export function WorkflowEditor({
               x={view.x}
               y={view.y}
             >
-              <circle cx="1" cy="1" r=".7" fill="var(--line)" />
+              <circle
+                cx="1"
+                cy="1"
+                r=".85"
+                fill="var(--line)"
+                opacity="0.7"
+              />
+            </pattern>
+            <pattern
+              id="workflow-grid-major"
+              width={100 * view.scale}
+              height={100 * view.scale}
+              patternUnits="userSpaceOnUse"
+              x={view.x}
+              y={view.y}
+            >
+              <path
+                d={`M ${100 * view.scale} 0 L 0 0 0 ${100 * view.scale}`}
+                fill="none"
+                stroke="var(--soft-line)"
+                strokeWidth="0.75"
+                opacity="0.7"
+              />
             </pattern>
             <marker
               id="wire-arrow"
               viewBox="0 0 10 10"
-              refX="9"
+              refX="8.5"
               refY="5"
-              markerWidth="6"
-              markerHeight="6"
+              markerWidth="6.5"
+              markerHeight="6.5"
               orient="auto"
             >
-              <path d="M0 0L10 5L0 10Z" fill="currentColor" />
+              <path d="M0 1.2L9 5L0 8.8L2.2 5Z" fill="currentColor" />
             </marker>
           </defs>
+          <rect
+            width="100%"
+            height="100%"
+            fill="url(#workflow-grid-major)"
+            pointerEvents="none"
+          />
           <rect
             width="100%"
             height="100%"
@@ -554,12 +740,11 @@ export function WorkflowEditor({
                 ty = portY(t, edge.port),
                 sx = s.x + W,
                 tx = t.x;
+              const bend = Math.max(18, (tx - sx) / 2);
               const path =
-                t.kind === "reconstruct"
-                  ? `M${sx} ${sy}H${sx + 30}V${t.y - 35}H${tx - 25}V${ty}H${tx}`
-                  : s.kind === "reconstruct"
-                    ? `M${sx} ${sy}H${sx + 25}V${t.y - 35}H${tx - 25}V${ty}H${tx}`
-                    : `M${sx} ${sy}H${sx + 30}V${ty}H${tx}`;
+                tx > sx
+                  ? `M${sx} ${sy}C${sx + bend} ${sy} ${tx - bend} ${ty} ${tx} ${ty}`
+                  : `M${sx} ${sy}H${sx + 22}V${Math.min(s.y, t.y) - 20}H${tx - 22}V${ty}H${tx}`;
               return (
                 <g
                   key={`${edge.source}-${edge.target}-${edge.port}`}
@@ -607,16 +792,21 @@ export function WorkflowEditor({
                 tabIndex={0}
                 aria-label={`Block ${title(n)}`}
                 onFocus={() => setSelected(n.id)}
+                onKeyDown={(e) => {
+                  if (
+                    e.target === e.currentTarget &&
+                    (e.key === "Enter" || e.key === " ")
+                  ) {
+                    e.preventDefault();
+                    onInspect(n.kind);
+                  }
+                }}
                 onPointerDown={(e) => {
                   if (w.locked || e.button !== 0) return;
                   e.stopPropagation();
                   setSelected(n.id);
                   setEdge(null);
                   const p = point(e.clientX, e.clientY);
-                  history.current = {
-                    past: [...history.current.past.slice(-49), graph],
-                    future: [],
-                  };
                   drag.current = {
                     id: n.id,
                     x: p.x - n.x,
@@ -627,17 +817,38 @@ export function WorkflowEditor({
                 }}
                 onDoubleClick={() => onInspect(n.kind)}
               >
-                <rect width={W} height={H} rx="2" />
                 <rect
-                  className={`block-stripe type-${ports[n.kind].output || "scope"}`}
-                  width="4"
+                  className="block-frame"
+                  x="0"
+                  y="0"
+                  width={W}
                   height={H}
+                  rx="7"
+                  ry="7"
                 />
-                <text x="12" y="22" className="block-title">
-                  {title(n).slice(0, 24)}
+                <path
+                  className="block-header-band"
+                  d={`M5 1H${W - 7}A6 6 0 0 1 ${W - 1} 7V29H5Z`}
+                />
+                <path
+                  className={`block-stripe type-${ports[n.kind].output || "scope"}`}
+                  d={`M5 0.82A6.5 6.5 0 0 0 0.5 7V${H - 7}A6.5 6.5 0 0 0 5 ${H - 0.82}Z`}
+                />
+                <text x="13" y="20" className="block-title">
+                  {title(n).length > 24
+                    ? `${title(n).slice(0, 23)}…`
+                    : title(n)}
                 </text>
+                <path className="block-divider" d={`M5 29H${W - 1}`} />
+                <g
+                  className={`workflow-glyph glyph-${ports[n.kind].output || "scope"}`}
+                  transform="translate(110 38)"
+                  aria-hidden="true"
+                >
+                  <WorkflowGlyph kind={n.kind} config={w.config} />
+                </g>
                 <text x="12" y="99" className="block-type">
-                  {n.kind.replaceAll("_", " ")}
+                  {blockCaption(n.kind, w.config)}
                 </text>
                 {Object.entries(ports[n.kind].inputs).map(([port, type], i) => (
                   <g
@@ -692,7 +903,12 @@ export function WorkflowEditor({
                       }
                     }}
                   >
-                    <text x={W - 12} y="56" textAnchor="end">
+                    <text
+                      className="block-type block-output"
+                      x={W - 12}
+                      y="99"
+                      textAnchor="end"
+                    >
                       {ports[n.kind].output}
                     </text>
                     <circle
@@ -705,6 +921,29 @@ export function WorkflowEditor({
                 ) : null}
               </g>
             ))}
+            {paletteDrag && placement && (
+              <g
+                className="model-block placement-preview"
+                aria-hidden="true"
+                transform={`translate(${Math.round(placement.x / 10) * 10},${Math.round(placement.y / 10) * 10})`}
+              >
+                <rect
+                  className="block-frame"
+                  x="0"
+                  y="0"
+                  width={W}
+                  height={H}
+                  rx="7"
+                  ry="7"
+                />
+                <text x="13" y="20" className="block-title">
+                  {ports[paletteDrag].title}
+                </text>
+                <g className="workflow-glyph" transform="translate(110 38)">
+                  <WorkflowGlyph kind={paletteDrag} config={w.config} />
+                </g>
+              </g>
+            )}
           </g>
         </svg>
       </div>
@@ -730,7 +969,7 @@ export function WorkflowEditor({
               >
                 {methodKeys.map((m) => (
                   <option key={m} value={m}>
-                    {m.toUpperCase()}
+                    {methodLabels[m]}
                   </option>
                 ))}
               </select>

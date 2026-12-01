@@ -1,5 +1,6 @@
 from typing import Literal
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 ANALYSIS_CONFIG_FIELDS = frozenset(
@@ -61,6 +62,35 @@ class ReceiveArray(StrictModel):
     x_m: float = Field(default=0, ge=-0.1, le=0.1)
     z_m: float = Field(default=0, ge=-0.1, le=0.15)
     angle_deg: float = Field(default=0, ge=-180, le=180)
+    shape: Literal["linear", "concave", "convex", "custom"] = "linear"
+    radius_m: float | None = Field(default=None, ge=0.001, le=1)
+    element_xz_m: list[tuple[float, float]] | None = Field(default=None, max_length=1024)
+
+    @model_validator(mode="after")
+    def valid_geometry(self):
+        if self.shape in ("concave", "convex"):
+            if self.radius_m is None or (self.elements - 1) * self.pitch_m > np.pi * self.radius_m:
+                raise ValueError("A curved array requires a radius and an arc no longer than 180°")
+        elif self.radius_m is not None:
+            raise ValueError("Radius applies only to concave and convex arrays")
+        if self.shape == "custom":
+            if self.element_xz_m is None or len(self.element_xz_m) != self.elements:
+                raise ValueError("Custom array requires one local x,z pair per channel")
+            if not np.all(np.abs(self.element_xz_m) <= 0.15):
+                raise ValueError("Custom coordinates must be finite and within ±150 mm")
+        elif self.element_xz_m is not None:
+            raise ValueError("Element coordinates apply only to custom arrays")
+        return self
+
+    @model_serializer(mode="wrap")
+    def legacy_geometry(self, handler):
+        value = handler(self)
+        if self.shape == "linear":
+            value.pop("shape", None)
+        for key in ("radius_m", "element_xz_m"):
+            if getattr(self, key) is None:
+                value.pop(key, None)
+        return value
 
 
 class CouplingSettings(StrictModel):
@@ -190,8 +220,6 @@ class Config(StrictModel):
                 raise ValueError(
                     "Total channels must equal the sum of receive-array elements (maximum 1024)"
                 )
-            import numpy as np
-
             from .geometry import receivers
 
             positions = receivers(self)
@@ -263,8 +291,6 @@ class Config(StrictModel):
             if self.bubble:
                 maximum += (source.bubble or self.bubble).ringdown_cycles / self.frequency_hz
             if self.arrays or self.receiver_offsets_m:
-                import numpy as np
-
                 from .geometry import receivers
 
                 distance = np.linalg.norm(receivers(self) - [source.x_m, 0, source.z_m], axis=1)
@@ -346,7 +372,11 @@ class Config(StrictModel):
         upper_hz = 1.5 * self.coupling.passband_hz if self.coupling else self.frequency_hz
         if any(
             p > self.sound_speed_m_s / (2 * upper_hz)
-            for p in ([a.pitch_m for a in self.arrays] if self.arrays else [self.pitch_m])
+            for p in (
+                [a.pitch_m for a in self.arrays if a.shape != "custom"]
+                if self.arrays
+                else [self.pitch_m]
+            )
         ):
             result.append(
                 "An array pitch exceeds half the shortest modelled wavelength; spatial aliasing is possible."

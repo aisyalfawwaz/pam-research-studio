@@ -344,6 +344,57 @@
           "minimum": -180,
           "title": "Angle Deg",
           "type": "number"
+        },
+        "shape": {
+          "default": "linear",
+          "enum": [
+            "linear",
+            "concave",
+            "convex",
+            "custom"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "radius_m": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0.001,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Radius M"
+        },
+        "element_xz_m": {
+          "anyOf": [
+            {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "maxItems": 1024,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Element Xz M"
         }
       },
       "title": "ReceiveArray",

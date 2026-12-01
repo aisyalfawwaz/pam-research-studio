@@ -145,11 +145,15 @@ def set_parameter(config, options, parameter, value):
                     "Channel-count sweep supports a single receive array; edit multiple arrays explicitly"
                 )
             if c.get("arrays"):
+                if c["arrays"][0].get("shape") == "custom":
+                    raise ValueError("Channel-count sweeps require a parametric receive array")
                 c["arrays"][0]["elements"] = int(value)
             c["active_channels"] = None
             c.pop("receiver_offsets_m", None)
         if parameter == "pitch_m" and c.get("arrays"):
             for a in c["arrays"]:
+                if a.get("shape") == "custom":
+                    raise ValueError("Pitch sweeps require parametric receive arrays")
                 a["pitch_m"] = value
         if parameter == "sampling_hz":
             c["samples"] = round((config.samples - 1) * value / config.sampling_hz) + 1
@@ -227,17 +231,14 @@ def plan_study(body):
                 f"Case {index + 1}: ATP window requires at least three temporal samples"
             )
         if "rcb" in effective.methods or effective.receive_model == "ct_slowness":
-            from .geometry import receivers
+            from .geometry import irregular_aperture, receivers
 
             calibration = cfg.model_dump()
             if effective.assumed_receiver_offsets_m is not None:
                 calibration["receiver_offsets_m"] = effective.assumed_receiver_offsets_m
             positions = receivers(Config.model_validate(calibration))
             channels = cfg.active_channels or list(range(cfg.channels))
-            delta = np.diff(positions[channels], axis=0)
-            irregular = bool(cfg.arrays and len(cfg.arrays) > 1) or not np.allclose(
-                delta, delta[0], rtol=1e-6, atol=1e-10
-            )
+            irregular = irregular_aperture(cfg, positions[channels])
             count = len(channels)
             if "rcb" in effective.methods:
                 if irregular and count > 64:

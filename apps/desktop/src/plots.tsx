@@ -1002,6 +1002,9 @@ export function ScenePlot({
                   .slice(0, i)
                   .reduce((sum, a) => sum + a.elements, 0),
                 positions = elements.slice(offset, offset + a.elements);
+              const profile = positions
+                .map(([u, v]) => [x(u * 1000), y(v * 1000)].join(","))
+                .join(" ");
               return (
                 <g
                   key={i}
@@ -1064,23 +1067,21 @@ export function ScenePlot({
                     }
                   }}
                 >
-                  <line
-                    x1={x(positions[0][0] * 1000)}
-                    y1={y(positions[0][1] * 1000)}
-                    x2={x(positions.at(-1)![0] * 1000)}
-                    y2={y(positions.at(-1)![1] * 1000)}
+                  <polyline
+                    points={profile}
+                    fill="none"
                     stroke="transparent"
                     strokeWidth="18"
                     pointerEvents="stroke"
                     className="array-drag-target"
                   />
-                  <line
-                    x1={x(positions[0][0] * 1000)}
-                    y1={y(positions[0][1] * 1000)}
-                    x2={x(positions.at(-1)![0] * 1000)}
-                    y2={y(positions.at(-1)![1] * 1000)}
-                    className="receiver-line"
-                  />
+                  {a.shape !== "custom" && (
+                    <polyline
+                      points={profile}
+                      fill="none"
+                      className="receiver-line"
+                    />
+                  )}
                   {positions.map(([px, pz], j) => (
                     <rect
                       key={j}

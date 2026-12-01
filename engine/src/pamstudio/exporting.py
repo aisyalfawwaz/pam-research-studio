@@ -200,6 +200,22 @@ Context: Gyongy & Coussios (2010), DOI 10.1121/1.3467491 (see references.bib).
 Research and education only. No clinical interpretation.
 """
 
+SPARSE_REFERENCE = """@article{beck2009fista,
+  author={Beck, Amir and Teboulle, Marc},
+  title={A Fast Iterative Shrinkage-Thresholding Algorithm for Linear Inverse Problems},
+  journal={SIAM Journal on Imaging Sciences}, volume={2}, number={1},
+  pages={183--202}, year={2009}, doi={10.1137/080716542}
+}
+"""
+SPARSE_NOTES = """
+Sparse L1 is experimental. At the configured carrier, it fits real and imaginary
+parts of off-diagonal RF cross spectra, averaging overlapping Hann snapshots
+across the full capture. The convex objective is squared residual plus a
+nonnegative L1 penalty. Save and inspect the normalized residual, KKT residual,
+iteration count and sampled baselines. Coherent emitters, spatial aliasing or
+propagation mismatch can bias peak positions and power. Power is in arbitrary units.
+"""
+
 
 def export_bundle(project, run_id, target, include_raw=False):
     run = project.run(run_id)
@@ -270,7 +286,8 @@ def export_bundle(project, run_id, target, include_raw=False):
                 else ""
             )
             + (JWAVE_NOTES if fullwave else JBUBBLE_NOTES if bubble else "")
-            + METHOD_NOTES,
+            + METHOD_NOTES
+            + (SPARSE_NOTES if "sparse" in run["methods"] else ""),
             encoding="utf-8",
         )
         (folder / "references.bib").write_text(
@@ -278,6 +295,7 @@ def export_bundle(project, run_id, target, include_raw=False):
             + (JWAVE_REFERENCE if fullwave else "")
             + (JBUBBLE_REFERENCE if bubble else "")
             + (HEAD_CT_REFERENCE if public_ct else "")
+            + (SPARSE_REFERENCE if "sparse" in run["methods"] else "")
             + "@article{rodriguezmolares2020gcnr,author={Rodriguez-Molares, Alfonso and Rindal, Ole Marius Hoel and D'Hooge, Jan and Masoy, Svein-Erik and Austeng, Andreas and Lediju Bell, Muyinatu A. and Torp, Hans},title={The Generalized Contrast-to-Noise Ratio: A Formal Definition for Lesion Detectability},journal={IEEE Transactions on Ultrasonics, Ferroelectrics, and Frequency Control},year={2020},volume={67},pages={745--759},doi={10.1109/TUFFC.2019.2956855}}\n"
             + (
                 "@software{pydicom,author={Darcy Mason and pydicom contributors},title={pydicom},version={3.0.2},url={https://github.com/pydicom/pydicom}}\n@software{gdcm,author={Mathieu Malaterre and CREATIS and Thiago Franco de Moraes},title={GDCM and Python-GDCM},version={3.2.6},url={https://github.com/tfmoraes/python-gdcm}}\n"

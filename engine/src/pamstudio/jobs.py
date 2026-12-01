@@ -168,8 +168,10 @@ class Jobs:
                         self.current["progress"] = value
 
                 def live_map(outputs, completed):
+                    key = options.methods[0]
+                    if key not in outputs:
+                        return
                     with self.lock:
-                        key = options.methods[0]
                         self.partial = {
                             "pam": outputs[key].reshape(cfg.grid_n, cfg.grid_n).tolist(),
                             "computed": completed,

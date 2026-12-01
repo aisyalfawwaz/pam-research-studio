@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { configSchema, analysisSchema } from "./contracts";
+import { configSchema, analysisSchema, sparseDefaults } from "./contracts";
 import type { Run } from "./contracts";
 import demo from "./contracts/demo.json";
 import optionsJSON from "./contracts/analysis.json";
@@ -34,6 +34,11 @@ function saved(changes: Partial<Run> = {}): Run {
   };
 }
 describe("saved workspace context", () => {
+  it("equates omitted Sparse L1 defaults with the options recorded on a run", () => {
+    const draft = analysisSchema.parse({ ...options, methods: ["sparse"] });
+    expect(sameAnalysis(draft, { ...draft, ...sparseDefaults })).toBe(true);
+    expect(sameAnalysis(draft, { ...draft, sparse_penalty: 0.17 })).toBe(false);
+  });
   it("preserves configured drive/grid values across compatible backends and detaches unsupported CT", () => {
     const base = configSchema.parse({
       ...coupled.config,

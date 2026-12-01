@@ -6,7 +6,7 @@ import h5py
 import numpy as np
 
 from .exporting import export_bundle, verify_folder
-from .methods import ReconstructionOptions
+from .methods import METHODS, ReconstructionOptions
 from .models import BubbleSettings, Config, JWaveSettings
 from .physics import simulate
 from .reconstruction import reconstruct
@@ -50,7 +50,7 @@ def main():
     make.add_argument("--export", type=Path)
     make.add_argument("--backend", choices=["analytic", "jwave", "jbubble"], default="analytic")
     make.add_argument(
-        "--methods", nargs="+", choices=["das", "tea", "cf", "rcb", "atp"], default=["das", "tea"]
+        "--methods", nargs="+", choices=list(METHODS), default=["das", "tea"]
     )
     make.add_argument("--atp-known", action="store_true")
     make.add_argument("--atp-time-us", type=float, default=8)

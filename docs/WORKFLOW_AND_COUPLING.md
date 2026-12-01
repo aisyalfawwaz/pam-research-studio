@@ -4,21 +4,25 @@ Version 0.10 adds per-source bubble overrides and separate volume-flow columns f
 
 CT medium and SciPy receive-conditioning blocks extend this workflow in 0.6. Their actual input models, HU formula, matched comparisons, attribution and limitations are documented in [DSP and CT](DSP_AND_CT.md). Homogeneous propagation below remains the default; a selected CT asset supplies spatial sound speed and density to the same 2D solver.
 
-The Model builder compiles a typed graph into the fixed scientific pipelines. Drag blocks from the library, move them on the canvas, connect compatible ports, select reconstruction methods, then **Validate** and **Run model / F7**. Click Parameters or double-click a block to open its physical controls. The Scene layout command opens actual source/receiver geometry. Graph edits have separate undo/redo, keyboard movement/deletion, zoom, pan and fit. Templates replace physical settings as well as connections. Graphs and raw editor analysis settings autosave in the project; every executed graph is copied into the immutable run's provenance.
+The Model builder compiles a typed graph into scientific pipelines. The illustrated library is filterable by stage and a placement preview follows the pointer during a drag. Connect compatible ports, select reconstruction methods, then choose **Validate** and **Run model / F7**. Click **Parameters**, double-click a block, or focus it and press Enter to open its physical controls. **Arrange** groups stages and preserves their connections. Graph edits support undo, redo, keyboard movement, deletion, zoom, pan and fit. Templates replace physical settings as well as connections. The project autosaves the graph and settings, and each executed graph is copied into the immutable run record.
 
-Supported paths are analytic source → geometric propagation, reference source → j-Wave, jBubble → 3D monopole, and jBubble → volume-flow coupling → j-Wave. All produce RF for the same DAS, TEA, CF, RCB and ATP implementations. These are fixed supported blocks, not arbitrary code execution. Validation rejects cycles, incompatible/missing connections, duplicate method blocks, disconnected computation and unsupported combinations. A graph currently has one drive, scene, probe collection and propagator. Several reconstruction blocks consume the same RF independently.
+Supported paths are analytic source → geometric propagation, reference source → j-Wave, jBubble → 3D monopole, and jBubble → volume-flow coupling → j-Wave. All produce RF for DAS, TEA, CF, RCB, ATP and Sparse L1. Validation rejects cycles, incompatible or missing connections, duplicate method blocks, disconnected computation and unsupported combinations. A graph has one drive, scene, probe collection and propagator. Several reconstruction blocks can share the same RF.
 
 ## Multiple receive arrays
 
 Model → Receive array controls **1–8 arrays, 4–1024 total channels**, with at least two elements per array (four for a single array). Edit element count, pitch (0.05–2 mm), centre-to-centre aperture, centre x/z and angle. Aperture changes pitch. Add/remove arrays, select an array in Scene, drag it or use arrow keys; Shift uses a 1 mm rather than 0.1 mm keyboard step. One drag is one undo operation. A paged aperture editor displays 64 channel toggles at a time; indices are zero-based. Capture memory and large-array CPU limits are in [capacity notes](CAPACITY_AND_BRANDING.md).
 
-For array centre `(xc,zc)`, element `i`, pitch `d`, angle θ and M elements:
+For array centre `(xc,zc)`, pitch `d`, angle θ and M elements, the local signed offset is `s=(i−(M−1)/2)d`.
 
-`offset=(i−(M−1)/2)d; x=xc+offset cosθ; z=zc+offset sinθ`.
+- Linear elements have local coordinates `(u,v)=(s,0)`.
+- Concave and convex layouts use a circular arc of radius `R`, with arc-length pitch. The local coordinates are `u=R sin(s/R)` and `v=±R[1−cos(s/R)]`. Positive local z gives the concave layout. The full span is limited to 180°.
+- Custom coordinates accept one `u,v` pair per line in millimetres. The row order determines channel order.
+
+Every layout uses the world transform `x=xc+u cosθ−v sinθ`, `z=zc+u sinθ+v cosθ`, followed by any configured calibration offsets. The local preview, scene, solver, and stored RF use the same element geometry.
 
 Flatten channels in array-list order, then increasing local element index. HDF5 records `probe/positions_xyz_m`, `probe/array_index` and `probe/element_index`. Both analytic timing and j-Wave interpolation use these same actual coordinates; the reconstruction uses full receiver-to-pixel distances. Source-capture coverage is checked against all elements. Coincident receivers are rejected. A different pose/count requires new RF. Completed runs retain the original geometry.
 
-These are passive, ideal point receivers. Element width, elevation, receive directivity, transmit steering/delays, electrical coupling and finite transducer impulse responses are absent. The editable aperture is the distance between first/last element centres. For several arrays or irregular layouts, RCB uses the complete active covariance and disables translation-based spatial smoothing across gaps. Its resource bound is 64 active channels in this mode; the other methods support 1024 total channels. Uniform single-array RCB supports 1024 with exact subarray accumulation and explicit work limits. Per-array pitch warnings use the coupled source stopband where applicable.
+These are passive, ideal point receivers. Element width, elevation, receive directivity, transmit steering, electrical coupling and finite transducer impulse responses are outside the model. The arc editor distinguishes arc length from end-to-end chord. For several arrays or irregular layouts, RCB uses the complete active covariance with a limit of 64 active channels. Uniform single-array RCB supports up to 1024 channels subject to its CPU budget. Sparse L1 samples up to 256 baselines across the active aperture. Per-array pitch warnings apply to parametric layouts and use the coupled source stopband where applicable.
 
 ## One-way bubble → acoustic coupling
 

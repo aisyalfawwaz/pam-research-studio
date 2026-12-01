@@ -501,7 +501,19 @@ export function Messages({ messages }: { messages: Workbench["messages"] }) {
             key={message.id}
           >
             <td>{message.time}</td>
-            <td className={`severity-${message.level}`}>{message.level}</td>
+            <td className={`severity-${message.level}`}>
+              <span
+                className={`status-chip ${
+                  message.level === "error"
+                    ? "status-err"
+                    : message.level === "warning"
+                      ? "status-warn"
+                      : "status-info"
+                }`}
+              >
+                {message.level}
+              </span>
+            </td>
             <td>{message.text}</td>
           </tr>
         ))}
@@ -549,16 +561,24 @@ export function RunInfo({ run }: { run: Run | null }) {
           {((run.metrics?.map_bytes || 0) / 1024 ** 2).toFixed(2)} MiB maps
         </dd>
         {diagnostics
-          ? Object.entries(diagnostics).map(([key, value]) => (
-              <div className="info-entry" key={key}>
-                <dt>{key.replaceAll("_", " ")}</dt>
-                <dd>
-                  {typeof value === "number"
-                    ? Number(value.toPrecision(6)).toString()
-                    : JSON.stringify(value)}
-                </dd>
-              </div>
-            ))
+          ? Object.entries(diagnostics)
+              .flatMap(([key, value]) =>
+                key === "sparse" && value && typeof value === "object"
+                  ? Object.entries(value).map(
+                      ([name, datum]) => [`Sparse ${name}`, datum] as const,
+                    )
+                  : [[key, value] as const],
+              )
+              .map(([key, value]) => (
+                <div className="info-entry" key={key}>
+                  <dt>{key.replaceAll("_", " ")}</dt>
+                  <dd>
+                    {typeof value === "number"
+                      ? Number(value.toPrecision(6)).toString()
+                      : JSON.stringify(value)}
+                  </dd>
+                </div>
+              ))
           : null}
       </dl>
       <details>
@@ -626,7 +646,20 @@ export function RunTable({
                     </button>
                   </th>
                   <td>
-                    {run.status === "simulated" ? "RF ready" : run.status}
+                    <span
+                      className={`status-chip ${
+                        run.status === "complete"
+                          ? "status-ok"
+                          : run.status === "simulated"
+                            ? "status-info"
+                            : run.status === "failed" ||
+                                run.status === "cancelled"
+                              ? "status-err"
+                              : "status-warn"
+                      }`}
+                    >
+                      {run.status === "simulated" ? "RF ready" : run.status}
+                    </span>
                   </td>
                   <td>{new Date(run.created).toLocaleString("en-GB")}</td>
                   <td>{run.parent ? runLabel(run.parent, runs) : "—"}</td>

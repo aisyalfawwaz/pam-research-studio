@@ -1,13 +1,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   ArrowDownToLine,
+  BarChart3,
   ChevronRight,
   FilePlus2,
+  FlaskConical,
   Folder,
   FolderOpen,
   Grid2X2,
   Layers,
   Maximize2,
+  Moon,
+  Orbit,
   PanelBottom,
   PanelLeft,
   PanelRight,
@@ -16,10 +21,13 @@ import {
   RotateCcw,
   RotateCw,
   Save,
+  ScanLine,
   SlidersHorizontal,
   Square,
+  Sun,
   Table2,
   Waves,
+  Workflow,
   X,
 } from "lucide-react";
 import { methodKeys, methodLabels } from "../../../packages/contracts";
@@ -153,12 +161,32 @@ export default function App() {
   const [spectrumView, setSpectrumView] = useState("signal");
   const cfg = w.config,
     viewCfg = w.run?.config || cfg;
+  const requiredSolvers = [
+    ...(cfg?.simulation ? [{ id: "jwave", label: "j-Wave" }] : []),
+    ...(cfg?.bubble ? [{ id: "jbubble", label: "jBubble" }] : []),
+  ];
+  const unavailableSolvers = requiredSolvers.filter(
+    ({ id }) =>
+      !w.backends.some((backend) => backend.id === id && backend.ready),
+  );
+  const waitingForSolvers =
+    unavailableSolvers.length > 0 &&
+    !w.backends.length &&
+    !w.backendCheckFailed;
   const canSimulate =
-    !!w.project &&
-    !!cfg &&
-    !w.locked &&
-    (!cfg.simulation || !!w.backends.find((b) => b.id === "jwave")?.ready) &&
-    (!cfg.bubble || !!w.backends.find((b) => b.id === "jbubble")?.ready);
+    !!w.project && !!cfg && !w.locked && !unavailableSolvers.length;
+  const simulationHint =
+    !w.ready || w.pending || w.busy
+      ? null
+      : !w.project
+        ? "Create or open a project to enable simulation and save its results."
+        : waitingForSolvers
+          ? `Checking ${unavailableSolvers.map(({ label }) => label).join(" and ")}…`
+          : unavailableSolvers.length
+            ? w.backendCheckFailed
+              ? "Solver check failed. See Messages for details or load the point-source preset."
+              : `${unavailableSolvers.map(({ label }) => label).join(" and ")} unavailable. Run ${unavailableSolvers.map(({ id }) => `scripts/setup-${id}.ps1`).join(" and ")}, then restart the app.`
+            : null;
   const canReconstruct =
     !!w.rf &&
     !!w.run &&
@@ -459,6 +487,7 @@ export default function App() {
         <span className="application-name">
           <img src="./brand/app-icon.svg" alt="" />
           PAM Research Studio
+          <span className="brand-badge">0.11</span>
         </span>
       </div>
       <div
@@ -523,6 +552,7 @@ export default function App() {
             className="run-command"
             aria-label="Simulate"
             aria-keyshortcuts="F5"
+            aria-describedby={simulationHint ? "simulation-hint" : undefined}
             title="Simulate RF (F5)"
             disabled={!canSimulate}
             onClick={() => void w.simulate()}
@@ -531,13 +561,14 @@ export default function App() {
             Simulate<kbd>F5</kbd>
           </button>
           <button
+            className="reconstruct-command"
             title="Reconstruct selected methods (F6)"
             aria-label="Reconstruct"
             aria-keyshortcuts="F6"
             disabled={!canReconstruct}
             onClick={reconstruct}
           >
-            <Layers size={16} />
+            <Layers size={15} />
             Reconstruct<kbd>F6</kbd>
           </button>
           <button
@@ -561,6 +592,20 @@ export default function App() {
           </button>
         </div>
         <div className="strip-space" />
+        <div className="tool-group">
+          <button
+            title={
+              theme === "dark"
+                ? "Switch to Light Studio theme"
+                : "Switch to Dark Instrument theme"
+            }
+            aria-label="Toggle dark appearance"
+            aria-pressed={theme === "dark"}
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+          </button>
+        </div>
         <div className="tool-group panel-buttons">
           <button
             title="Project panel"
@@ -613,7 +658,18 @@ export default function App() {
                             ? "Research studies"
                             : "Run history"}
         </span>
-        <span className="location-save">
+        <span
+          className="location-save"
+          data-state={
+            !w.project
+              ? "unsaved"
+              : w.draftStatus.startsWith("Invalid")
+                ? "invalid"
+                : w.draftStatus === "Saved"
+                  ? "saved"
+                  : "modified"
+          }
+        >
           {w.project
             ? w.draftStatus.startsWith("Invalid")
               ? "Invalid draft"
@@ -621,6 +677,16 @@ export default function App() {
             : "Not saved"}
         </span>
       </div>
+      {simulationHint ? (
+        <div className="simulation-hint" role="status">
+          <span id="simulation-hint">{simulationHint}</span>
+          {!w.project ? (
+            <button onClick={() => setNewProject(true)}>New project</button>
+          ) : !waitingForSolvers ? (
+            <button onClick={preset}>Load point-source preset</button>
+          ) : null}
+        </div>
+      ) : null}
       {w.error ? (
         <div className="error-strip" role="alert">
           <span className="severity-error">Error</span>
@@ -706,14 +772,14 @@ export default function App() {
             {(
               [
                 ["scene", "Scene", Radio],
-                ["workflow", "Model builder", Grid2X2],
-                ["live", "Live simulation", Play],
+                ["workflow", "Model builder", Workflow],
+                ["live", "Live simulation", Activity],
                 ["rf", "RF data", Waves],
-                ["bubble", "Bubble dynamics", Radio],
-                ["ct", "CT medium", Grid2X2],
+                ["bubble", "Bubble dynamics", Orbit],
+                ["ct", "CT medium", ScanLine],
                 ["map", "Reconstruction", Layers],
-                ["benchmark", "Benchmark", Table2],
-                ["studies", "Studies", Table2],
+                ["benchmark", "Benchmark", BarChart3],
+                ["studies", "Studies", FlaskConical],
                 ["runs", "Runs", Table2],
               ] as const
             ).map(([key, label, Icon]) => (
@@ -1412,7 +1478,9 @@ export default function App() {
         ) : null}
       </div>
       <footer className="instrument-status" role="status">
-        <span className={`engine-indicator ${w.ready ? "ready" : ""}`} />
+        <span
+          className={`engine-indicator ${w.busy ? "busy" : w.ready ? "ready" : ""}`}
+        />
         <span>
           {!w.ready
             ? "Connecting"
@@ -1458,7 +1526,7 @@ export default function App() {
           </span>
         ) : null}
         <span className="status-divider" />
-        <span>
+        <span className="status-pill">
           {(w.editor === "scene" ? cfg : viewCfg)?.coupling
             ? "jBubble → j-Wave → NumPy"
             : (w.editor === "scene" ? cfg : viewCfg)?.simulation
@@ -1469,7 +1537,9 @@ export default function App() {
           · CPU · float64
         </span>
         {w.run?.metrics ? (
-          <span>{(w.run.metrics.runtime_ms / 1000).toFixed(3)} s</span>
+          <span className="status-pill">
+            {(w.run.metrics.runtime_ms / 1000).toFixed(3)} s
+          </span>
         ) : null}
       </footer>
       <Modal
@@ -1608,12 +1678,19 @@ export default function App() {
               "Gyöngy & Coussios (2010), DOI 10.1121/1.3467491; explicit reference variant."}
           </dd>
         </dl>
-        <p>
-          Receive alignment: sₘ(u + distanceₘ/c). u is emission time;
-          acquisition sample n occurs at t₀ + n/fₛ. Amplitude units are
-          arbitrary.
-        </p>
-        {w.method === "rcb" ? (
+        {w.method !== "sparse" && (
+          <p>
+            Receive alignment uses sₘ(u + distanceₘ/c), where u is emission time.
+            Acquisition sample n occurs at t₀ + n/fₛ. Amplitude units are arbitrary.
+          </p>
+        )}
+        {w.method === "sparse" ? (
+          <p>
+            Sparse L1 fits cross-channel spectra at the configured carrier.
+            Strongly coherent emitters can bias source power. Run info records
+            the sampled baselines, residual, and iteration count.
+          </p>
+        ) : w.method === "rcb" ? (
           <p>
             The steering uncertainty constraint is solved independently of
             numerical loading. Spatial smoothing changes the effective aperture.

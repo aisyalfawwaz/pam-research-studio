@@ -1347,6 +1347,7 @@
           "cf",
           "rcb",
           "atp",
+          "sparse",
           "difference"
         ],
         "title": "ArrayKind"
@@ -2150,7 +2151,8 @@
               "tea",
               "cf",
               "rcb",
-              "atp"
+              "atp",
+              "sparse"
             ],
             "title": "Method",
             "default": "das"
@@ -2341,6 +2343,55 @@
             "minimum": -180.0,
             "title": "Angle Deg",
             "default": 0
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "concave",
+              "convex",
+              "custom"
+            ],
+            "title": "Shape",
+            "default": "linear"
+          },
+          "radius_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.001
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Radius M"
+          },
+          "element_xz_m": {
+            "anyOf": [
+              {
+                "items": {
+                  "prefixItems": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ],
+                  "type": "array",
+                  "maxItems": 2,
+                  "minItems": 2
+                },
+                "type": "array",
+                "maxItems": 1024
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Element Xz M"
           }
         },
         "additionalProperties": false,
@@ -2439,11 +2490,12 @@
                 "tea",
                 "cf",
                 "rcb",
-                "atp"
+                "atp",
+                "sparse"
               ]
             },
             "type": "array",
-            "maxItems": 5,
+            "maxItems": 6,
             "minItems": 1,
             "title": "Methods"
           },
@@ -2509,6 +2561,20 @@
             "minimum": -0.15,
             "title": "Atp Plane Z M",
             "default": 0
+          },
+          "sparse_penalty": {
+            "type": "number",
+            "maximum": 0.9,
+            "minimum": 0.001,
+            "title": "Sparse Penalty",
+            "default": 0.08
+          },
+          "sparse_iterations": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 10.0,
+            "title": "Sparse Iterations",
+            "default": 80
           }
         },
         "additionalProperties": false,

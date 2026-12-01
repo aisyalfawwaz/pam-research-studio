@@ -243,7 +243,7 @@ describe("scientific display and IPC boundaries", () => {
       analysisSchema.safeParse({ ...analysis, methods: ["rcb", "rcb"] })
         .success,
     ).toBe(false);
-    expect(methodKeys).toEqual(["das", "tea", "cf", "rcb", "atp"]);
+    expect(methodKeys).toEqual(["das", "tea", "cf", "rcb", "atp", "sparse"]);
   });
   it("accepts the actual Python default configuration without dropping fields", () => {
     expect(configSchema.parse(demo)).toEqual(demo);

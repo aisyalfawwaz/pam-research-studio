@@ -1,6 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, Trash2 } from "lucide-react";
-import { methodKeys, methodLabels } from "../../../packages/contracts";
+import {
+  methodKeys,
+  methodLabels,
+  sparseDefaults,
+} from "../../../packages/contracts";
 import type { Analysis, Config } from "../../../packages/contracts";
 import { ArrayEditor } from "./ArrayEditor";
 import { ApertureMask } from "./ApertureMask";
@@ -908,7 +912,9 @@ export function Inspector({
                               ? "Coherence"
                               : key === "rcb"
                                 ? "Adaptive"
-                                : "Time-gated"}
+                                : key === "atp"
+                                  ? "Time-gated"
+                                  : "Sparse inverse"}
                       </small>
                     </label>
                   ))}
@@ -1124,6 +1130,36 @@ export function Inspector({
                   </p>
                 </Group>
               ) : null}
+              {analysis.methods.includes("sparse") && (
+                <Group title="Sparse L1 · Experimental">
+                  <NumericProperty
+                    label="L1 penalty fraction"
+                    value={
+                      analysis.sparse_penalty ?? sparseDefaults.sparse_penalty
+                    }
+                    min={0.001}
+                    max={0.9}
+                    step={0.005}
+                    onChange={(v) => option("sparse_penalty", v)}
+                  />
+                  <NumericProperty
+                    label="Iteration limit"
+                    value={
+                      analysis.sparse_iterations ??
+                      sparseDefaults.sparse_iterations
+                    }
+                    min={10}
+                    max={200}
+                    step={10}
+                    onChange={(v) => option("sparse_iterations", v)}
+                  />
+                  <p className="property-note">
+                    Fits one carrier frequency over the full RF capture. A
+                    larger penalty suppresses weaker peaks. Inspect the fit
+                    residual before comparing with ground truth.
+                  </p>
+                </Group>
+              )}
               <Group title="Receive aperture" open={false}>
                 <ApertureMask cfg={cfg} onChange={onChange} />
               </Group>

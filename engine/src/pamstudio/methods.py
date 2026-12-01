@@ -6,7 +6,7 @@ from pydantic import Field, model_serializer, model_validator
 
 from .models import Config, StrictModel
 
-Method = Literal["das", "tea", "cf", "rcb", "atp"]
+Method = Literal["das", "tea", "cf", "rcb", "atp", "sparse"]
 
 
 class ReconstructionOptions(StrictModel):
@@ -17,7 +17,7 @@ class ReconstructionOptions(StrictModel):
         default=None, max_length=1024
     )
     methods: list[Method] = Field(
-        default_factory=lambda: ["das", "tea"], min_length=1, max_length=5
+        default_factory=lambda: ["das", "tea"], min_length=1, max_length=6
     )
     cf_exponent: float = Field(default=1.0, ge=0, le=4)
     rcb_radius: float = Field(default=0.1, ge=0, lt=1)
@@ -28,6 +28,8 @@ class ReconstructionOptions(StrictModel):
     atp_emission_s: float = Field(default=8e-6, ge=-100e-6, le=200e-6)
     atp_window_s: float = Field(default=4e-6, ge=0.1e-6, le=20e-6)
     atp_plane_z_m: float = Field(default=0, ge=-0.15, le=0.15)
+    sparse_penalty: float = Field(default=0.08, ge=0.001, le=0.9)
+    sparse_iterations: int = Field(default=80, ge=10, le=200)
 
     @model_validator(mode="after")
     def unique(self):
@@ -46,6 +48,11 @@ class ReconstructionOptions(StrictModel):
         for key in ("assumed_sound_speed_m_s", "assumed_receiver_offsets_m"):
             if getattr(self, key) is None:
                 value.pop(key, None)
+        if "sparse" not in self.methods:
+            if self.sparse_penalty == 0.08:
+                value.pop("sparse_penalty", None)
+            if self.sparse_iterations == 80:
+                value.pop("sparse_iterations", None)
         return value
 
 
@@ -98,5 +105,14 @@ METHODS = {
         "unit": "a.u.^2 s",
         "definition": "integral over calibrated emission-time window of (mean_m s_m(u+distance_m/c))^2 du; optional axial plane-wave excitation time",
         "reference": "Davies et al. (2021), DOI 10.1109/TUFFC.2020.3026165; source-emitter/plane-wave variants",
+    },
+    "sparse": {
+        "method_id": "pam.sparse.cross_spectral_l1",
+        "method_version": "1.0.0",
+        "status": "experimental",
+        "quantity": "estimated_single_bin_source_power",
+        "unit": "a.u.^2",
+        "definition": "Nonnegative L1-regularized fit to off-diagonal receive cross spectra, using column-normalized steering and FISTA",
+        "reference": "Beck and Teboulle (2009), DOI 10.1137/080716542 (optimizer)",
     },
 }

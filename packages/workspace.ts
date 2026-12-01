@@ -2,6 +2,8 @@ import {
   analysisSchema,
   configSchema,
   methodKeys,
+  standardMethodKeys,
+  sparseDefaults,
   stableJSON,
   jwaveDefaults,
   bubbleDefaults,
@@ -162,7 +164,10 @@ export function defaultAnalysis(cfg: Config): Analysis {
   const active = cfg.active_channels?.length ?? cfg.channels;
   const mask = cfg.active_channels;
   const regular =
-    (!cfg.arrays || cfg.arrays.length <= 1) &&
+    (!cfg.arrays ||
+      (cfg.arrays.length === 1 &&
+        (!cfg.arrays[0].shape || cfg.arrays[0].shape === "linear"))) &&
+    !cfg.receiver_offsets_m?.some(([x, z]) => x !== 0 || z !== 0) &&
     (!mask ||
       mask.every((v, i) => i < 2 || v - mask[i - 1] === mask[1] - mask[0]));
   const gateSamples =
@@ -188,7 +193,7 @@ export function defaultAnalysis(cfg: Config): Analysis {
     );
   return analysisSchema.parse({
     ...defaults,
-    methods: methodKeys.filter(
+    methods: standardMethodKeys.filter(
       (m) => (m !== "rcb" || rcbFits) && (m !== "atp" || atp),
     ),
     atp_timing_known: true,
@@ -283,7 +288,13 @@ export function sameAnalysis(a: Analysis, b: Analysis) {
   const normalized = (value: Analysis) =>
     JSON.parse(
       JSON.stringify(
-        { ...value, methods: [...value.methods].sort() },
+        {
+          ...value,
+          sparse_penalty: value.sparse_penalty ?? sparseDefaults.sparse_penalty,
+          sparse_iterations:
+            value.sparse_iterations ?? sparseDefaults.sparse_iterations,
+          methods: [...value.methods].sort(),
+        },
         (_key, v) => (typeof v === "number" ? Number(v.toPrecision(12)) : v),
       ),
     );

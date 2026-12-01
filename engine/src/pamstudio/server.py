@@ -47,6 +47,7 @@ class ArrayKind(str, Enum):
     cf = "cf"
     rcb = "rcb"
     atp = "atp"
+    sparse = "sparse"
     difference = "difference"
 
 

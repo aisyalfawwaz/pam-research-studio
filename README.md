@@ -8,8 +8,8 @@ PAM Research Studio is a Windows desktop workbench for passive acoustic mapping 
 
 ## Research workflow
 
-- **Simulate** a known scene and save the received RF. The analytic CPU model supports up to 1,024 receive channels across configurable arrays. Optional adapters run jbubble radial dynamics and j-Wave acoustic propagation, including a coupled two-dimensional model.
-- **Reconstruct** passive DAS, TEA, CF-DAS, RCB, and ATP maps from the same RF. Inspect channel traces and spectra, change the receive aperture or reconstruction grid, and compare methods on saved data.
+- **Simulate** a known scene and save the received RF. Configure up to 1,024 point receivers in linear, concave, convex, or custom layouts. Optional adapters run jbubble radial dynamics and j-Wave acoustic propagation, including a coupled two-dimensional model.
+- **Reconstruct** passive DAS, TEA, CF-DAS, RCB, ATP, and experimental Sparse L1 maps from the same RF. Inspect channel traces and spectra, change the receive aperture or reconstruction grid, and compare methods on saved data.
 - **Evaluate** detected peaks against ground truth with one-to-one matching and a configurable distance tolerance. Reports include matched and missed sources, unmatched peaks, and localization error. Parameter sweeps and Monte Carlo studies capture how results change across scenarios.
 - **Export** experiment bundles with settings, run metadata, results, citations, and file hashes. CSV, JSON, and PDF reports support review of the saved results.
 
@@ -29,7 +29,11 @@ pnpm install --frozen-lockfile
 npm run dev
 ```
 
+The launcher prints its local renderer URL and uses another loopback port if 5173 is occupied. Each development port has its own Electron profile. Projects stay in their selected folders.
+
 In Electron, choose **New** and create a project in an empty directory, or **Open** an existing project. Load **Preset**, choose **Simulate (F5)** to generate RF, and choose **Reconstruct (F6)** to calculate PAM maps. Open **Benchmark** to inspect the result against ground truth. The built-in analytic solver runs locally on CPU after setup.
+
+In **Model builder**, use the illustrated block library to assemble a pipeline. **Arrange** groups connected stages from source to results. In **Scene**, change **Element layout** under the receive-array controls. Custom arrays accept one local `x,z` pair in millimetres per row. Enable **Sparse L1** under **Analysis** or select it on a reconstruction block.
 
 To inspect the three-source run, choose **File → Import experiment** and select [the experiment ZIP](examples/multiple_sources/experiment.zip). To recalculate its maps from the command line:
 

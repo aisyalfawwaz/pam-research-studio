@@ -141,11 +141,21 @@ export function PeakResults({
                     </td>
                     <td>{fmt(t.error_m, 1000)}</td>
                     <td>
-                      {t.status === "outside_map"
-                        ? "Outside map"
-                        : t.status === "matched"
-                          ? "Matched"
-                          : "Missed"}
+                      <span
+                        className={`status-chip ${
+                          t.status === "matched"
+                            ? "status-ok"
+                            : t.status === "outside_map"
+                              ? "status-warn"
+                              : "status-err"
+                        }`}
+                      >
+                        {t.status === "outside_map"
+                          ? "Outside map"
+                          : t.status === "matched"
+                            ? "Matched"
+                            : "Missed"}
+                      </span>
                     </td>
                   </tr>
                 );

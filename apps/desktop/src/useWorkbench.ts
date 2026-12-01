@@ -10,6 +10,7 @@ import {
 } from "../../../packages/workspace";
 import {
   methodKeys,
+  standardMethodKeys,
   stableJSON,
   captureConfig,
   peakDefaults,
@@ -114,7 +115,7 @@ export function useWorkbench() {
     () =>
       ({
         ...analysisDefaults,
-        methods: [...methodKeys],
+        methods: [...standardMethodKeys],
         atp_timing_known: true,
       }) as Analysis,
   );
@@ -176,6 +177,7 @@ export function useWorkbench() {
   } | null>(null);
   const [ready, setReady] = useState(false);
   const [backends, setBackends] = useState<BackendInfo[]>([]);
+  const [backendCheckFailed, setBackendCheckFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
   const [draftStatus, setDraftStatus] = useState("Unsaved");
@@ -374,7 +376,10 @@ export function useWorkbench() {
         if (live) setBackends(value);
       })
       .catch((error) => {
-        if (live) log(`Backend detection: ${describe(error)}`, "warning");
+        if (live) {
+          setBackendCheckFailed(true);
+          log(`Backend detection: ${describe(error)}`, "warning");
+        }
       });
     return () => {
       live = false;
@@ -848,6 +853,7 @@ export function useWorkbench() {
     setBubbleSource,
     trackJob: setJob,
     backends,
+    backendCheckFailed,
     config,
     updateConfig,
     editConfig,

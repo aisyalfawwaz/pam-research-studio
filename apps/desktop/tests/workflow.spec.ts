@@ -76,7 +76,22 @@ test("1024 channels: actual RF preview, final receiver, paged aperture and recon
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   try {
-    await create(page);
+    const simulate = page.getByRole("button", {
+      name: "Simulate",
+      exact: true,
+    });
+    await expect(simulate).toBeDisabled();
+    await expect(simulate).toHaveAccessibleDescription(
+      "Create or open a project to enable simulation and save its results.",
+    );
+    await page
+      .getByRole("button", { name: "New project", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "New project", exact: true })
+      .getByRole("button", { name: "Create", exact: true })
+      .click();
+    await expect(simulate).toBeEnabled();
     await page
       .getByRole("spinbutton", { name: "Array pitch (mm)", exact: true })
       .fill("0.05");
@@ -137,6 +152,103 @@ test("1024 channels: actual RF preview, final receiver, paged aperture and recon
     await expect(
       page.getByText("64 of 1024 active.", { exact: false }),
     ).toBeVisible();
+    expect(errors).toEqual([]);
+  } finally {
+    await snapshotOnFailure(app, page, testInfo);
+  }
+});
+
+test("visual block placement, custom receive geometry and Sparse L1 map", async ({}, testInfo) => {
+  test.setTimeout(120000);
+  const { app, page } = await launch();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await create(page);
+    const layout = page.getByLabel("Element layout", { exact: true });
+    await layout.selectOption("concave");
+    await expect(
+      page.getByRole("img", { name: /concave receive element layout/ }),
+    ).toBeVisible();
+    await layout.selectOption("convex");
+    await expect(
+      page.getByRole("img", { name: /convex receive element layout/ }),
+    ).toBeVisible();
+    await layout.selectOption("custom");
+    await page
+      .getByLabel("Local x, z (mm)", { exact: true })
+      .fill("-5, 0\n-3, 1\n0, 0\n2, -1\n5, 0");
+    await page
+      .getByRole("button", { name: "Apply coordinates", exact: true })
+      .click();
+    await expect(page.getByText("5 elements · local x–z")).toBeVisible();
+
+    await page.getByRole("tab", { name: "Model builder", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Expand canvas", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Arrange", exact: true }).click();
+    const canvas = page.getByRole("application", {
+      name: "Simulation workflow canvas",
+    });
+    const palette = page.getByLabel("Simulation block library");
+    await palette
+      .getByRole("button", { name: "CT medium", exact: true })
+      .dragTo(canvas, {
+        targetPosition: { x: 180, y: 115 },
+      });
+    await expect(
+      canvas.getByRole("button", { name: "Block CT medium", exact: true }),
+    ).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("visual-workflow.png") });
+    await page
+      .getByRole("button", { name: "Undo workflow edit", exact: true })
+      .click();
+    await expect(
+      canvas.getByRole("button", { name: "Block CT medium", exact: true }),
+    ).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "Scene", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Toggle Properties panel", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Analysis", exact: true }).click();
+    await page.getByRole("button", { name: "DAS only", exact: true }).click();
+    await page.getByRole("checkbox", { name: /Sparse L1/ }).check();
+    await page.getByRole("checkbox", { name: /Passive DAS/ }).uncheck();
+    await page
+      .getByRole("spinbutton", { name: "Grid size per axis", exact: true })
+      .fill("17");
+    await page.getByRole("button", { name: "Simulate", exact: true }).click();
+    await expect(page.getByRole("img", { name: /RF overview;/ })).toBeVisible({
+      timeout: 25000,
+    });
+    await page
+      .getByRole("button", { name: "Reconstruct", exact: true })
+      .click();
+    await expect(page.getByRole("img", { name: /Sparse L1 ·/ })).toBeVisible({
+      timeout: 25000,
+    });
+    const runs = (await page.evaluate(() =>
+      window.pam.request("runs"),
+    )) as RunSummary[];
+    const map = await page.evaluate(async (id) => {
+      const array = await window.pam.array(id, "sparse");
+      return {
+        shape: array.shape,
+        peak: Math.max(...new Float32Array(array.buffer)),
+      };
+    }, runs[0].id);
+    expect(map.shape).toEqual([17, 17]);
+    expect(map.peak).toBeGreaterThan(0);
+    await expect(
+      page.getByText("Draft analysis settings differ from this saved result.", {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath("custom-array-sparse.png"),
+    });
     expect(errors).toEqual([]);
   } finally {
     await snapshotOnFailure(app, page, testInfo);
