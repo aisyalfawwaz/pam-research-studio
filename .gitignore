@@ -19,3 +19,13 @@ playwright-report/
 *.key
 Thumbs.db
 .DS_Store
+
+# Local planning and development notes
+/AGENTS.md
+/CODEX_START.md
+/PRD.md
+/BUILD_REPORT.md
+/IMPLEMENTATION_STATUS.md
+/WORKING_NOTES.md
+/docs/UI_DESIGN.md
+/docs/internal/

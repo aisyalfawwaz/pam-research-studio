@@ -6,4 +6,4 @@
 uv run python -m pamstudio.cli reproduce examples/point_source_64ch/bundle
 ```
 
-Use the desktop's Experiments → Import experiment ZIP to inspect it in a project. The source position is x=0, z=30 mm. DAS and TEA-style use a shared 128² grid. See the root BUILD_REPORT.md for measured metrics and timing; see bundle/METHODS.md for precise definitions and limitations. File hashes are in bundle/manifest.json. No experimental or patient recordings are included.
+In the desktop app, open a project and choose **File → Import experiment** to inspect the ZIP. The synthetic source is at x = 0 mm, z = 30 mm. DAS and TEA use the same 128 × 128 grid. See [measured metrics](bundle/metrics.json), [method definitions](bundle/METHODS.md), and [file hashes](bundle/manifest.json).
