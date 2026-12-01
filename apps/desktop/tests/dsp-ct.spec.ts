@@ -100,7 +100,8 @@ test("SciPy receive conditioning: actual filtered RF, response, and conditioned 
     await page
       .getByRole("button", { name: "Reconstruct", exact: true })
       .click();
-    await complete(page);
+    // The sidecar can finish before the workspace switches to the saved map.
+    await expect(page.getByRole("img", { name: /Passive DAS ·/ })).toBeVisible();
     await page.getByRole("tab", { name: "RF data", exact: true }).click();
     await page
       .getByLabel("RF signal", { exact: true })
