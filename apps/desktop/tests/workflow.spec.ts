@@ -491,6 +491,90 @@ test("receive arrays: dimensions, pose dragging, undo and immutable RF captures"
   }
 });
 
+test("proportional multi-array CAD scene: equal-scale array addition, microbubble placement and entity table", async ({}, testInfo) => {
+  const { app, page } = await launch();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await create(page);
+    await page.getByRole("tab", { name: "Scene", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Equal axis scale", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    // Add two additional receive arrays directly from the Scene CAD toolbar
+    await page.getByRole("button", { name: "+ Array", exact: true }).click();
+    await page.getByRole("button", { name: "+ Array", exact: true }).click();
+    // Add a second passive source / microbubble cleanly inside the ROI
+    await page.getByRole("button", { name: "+ Source", exact: true }).click();
+    // Verify all 3 arrays match Array 1's 64-element, 0.3 mm pitch physical aperture
+    const info = (await page.evaluate(() =>
+      window.pam.request("projectInfo"),
+    )) as { draft: { channels: number } };
+    await page.getByRole("tab", { name: /Receive arrays/ }).click();
+    const arrayTable = page.getByRole("table", {
+      name: "Receive array geometry",
+      exact: true,
+    });
+    await expect(arrayTable.getByRole("row")).toHaveCount(4); // header + 3 arrays
+    await expect(arrayTable).toContainText("64 (CH 0–63)");
+    await expect(arrayTable).toContainText("64 (CH 64–127)");
+    await expect(arrayTable).toContainText("64 (CH 128–191)");
+    await expect(arrayTable).toContainText("18.90");
+    await page.screenshot({
+      path: testInfo.outputPath("cad-multi-array-light.png"),
+    });
+    // Exercise interactive CAD tools: resize ROI handle, stamp microbubble, measure distance/TOF
+    const seHandle = page.getByRole("button", {
+      name: "Resize ROI south-east",
+      exact: true,
+    });
+    const hBox = await seHandle.boundingBox();
+    await page.mouse.move(hBox!.x + hBox!.width / 2, hBox!.y + hBox!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hBox!.x + 32, hBox!.y + 22, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.getByText(/Fit ROI/)).toBeVisible();
+
+    const canvasSvg = page.getByRole("img", {
+      name: "Scene geometry with receive array and passive sources",
+      exact: true,
+    });
+    const cBox = await canvasSvg.boundingBox();
+    await page
+      .getByRole("button", { name: "Place microbubble tool", exact: true })
+      .click();
+    await page.mouse.click(cBox!.x + cBox!.width * 0.48, cBox!.y + cBox!.height * 0.52);
+    await expect(
+      page.getByRole("button", { name: "Select source 3", exact: true }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Measure distance and TOF tool", exact: true })
+      .click();
+    await page.mouse.move(cBox!.x + cBox!.width * 0.5, cBox!.y + cBox!.height * 0.25);
+    await page.mouse.down();
+    await page.mouse.move(cBox!.x + cBox!.width * 0.5, cBox!.y + cBox!.height * 0.65, {
+      steps: 5,
+    });
+    await page.mouse.up();
+    await expect(page.getByText(/TOF \d+\.\d+ µs/)).toBeVisible();
+    await page
+      .getByRole("button", { name: "Select and move tool", exact: true })
+      .click();
+
+    await page
+      .getByRole("button", { name: "Toggle dark appearance", exact: true })
+      .click();
+    await page.screenshot({
+      path: testInfo.outputPath("cad-multi-array-dark.png"),
+    });
+    expect(info.draft).toBeTruthy();
+    expect(errors).toEqual([]);
+  } finally {
+    await snapshotOnFailure(app, page, testInfo);
+  }
+});
+
 test("j-Wave native CPU: select solver, simulate actual RF, reconstruct five methods", async ({}, testInfo) => {
   test.skip(
     !existsSync(

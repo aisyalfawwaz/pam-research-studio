@@ -30,6 +30,7 @@ export const actions = [
   "studies",
   "study",
   "resumeStudy",
+  "spectral",
 ] as const;
 export type Action = (typeof actions)[number];
 export const arrayKinds = [
@@ -365,6 +366,343 @@ export const reconstructSchema = z
     config: configSchema.optional(),
   })
   .strict();
+export const spectralBands = [
+  "fullband",
+  "subharmonic",
+  "fundamental",
+  "harmonic",
+  "ultraharmonic",
+  "broadband",
+  "custom",
+] as const;
+export const spectralBandSchema = z.enum(spectralBands);
+export type SpectralBand = z.infer<typeof spectralBandSchema>;
+export const spectralWindows = ["hann", "blackmanharris", "hamming"] as const;
+export const spectralSettingsSchema = z
+  .object({
+    signal: z.enum(["raw", "processed"]).default("raw"),
+    fundamental_hz: z.number().gt(0).max(20e6).nullable().default(null),
+    bandwidth_hz: z.number().min(10_000).max(2_000_000).default(150_000),
+    max_harmonic: z.number().int().min(2).max(10).default(5),
+    broadband_low_hz: z.number().gt(0).max(50e6).nullable().default(null),
+    broadband_high_hz: z.number().gt(0).max(50e6).nullable().default(null),
+    window: z.enum(spectralWindows).default("hann"),
+    map_band: spectralBandSchema.default("fundamental"),
+    map_method: z.enum(["das", "tea"]).default("tea"),
+    custom_low_hz: z.number().gt(0).max(50e6).nullable().default(null),
+    custom_high_hz: z.number().gt(0).max(50e6).nullable().default(null),
+  })
+  .strict()
+  .refine(
+    (v) => (v.custom_low_hz == null) === (v.custom_high_hz == null),
+    "Provide both custom_low_hz and custom_high_hz for a custom band",
+  )
+  .refine(
+    (v) =>
+      v.map_band !== "custom" ||
+      (v.custom_low_hz != null &&
+        v.custom_high_hz != null &&
+        v.custom_low_hz < v.custom_high_hz),
+    "Custom map_band requires custom_low_hz < custom_high_hz",
+  )
+  .refine(
+    (v) =>
+      v.custom_low_hz == null ||
+      v.custom_high_hz == null ||
+      v.custom_low_hz < v.custom_high_hz,
+    "custom_low_hz must be less than custom_high_hz",
+  )
+  .refine(
+    (v) =>
+      v.broadband_low_hz == null ||
+      v.broadband_high_hz == null ||
+      v.broadband_low_hz < v.broadband_high_hz,
+    "broadband_low_hz must be less than broadband_high_hz",
+  );
+export type SpectralSettings = z.infer<typeof spectralSettingsSchema>;
+export const spectralDefaults: SpectralSettings = {
+  signal: "raw",
+  fundamental_hz: null,
+  bandwidth_hz: 150_000,
+  max_harmonic: 5,
+  broadband_low_hz: null,
+  broadband_high_hz: null,
+  window: "hann",
+  map_band: "fundamental",
+  map_method: "tea",
+  custom_low_hz: null,
+  custom_high_hz: null,
+};
+export const spectralRequestSchema = z
+  .object({
+    run_id: uuid,
+    settings: spectralSettingsSchema.default(spectralDefaults),
+  })
+  .strict();
+
+export const pambenchSplits = [
+  "dev_train",
+  "dev_val",
+  "local_test",
+  "transfer_alt",
+  "external_lab_test",
+] as const;
+export type PAMBenchSplit = (typeof pambenchSplits)[number];
+
+export const pambenchMethods = ["das", "tea", "cf", "rcb", "atp"] as const;
+export type PAMBenchMethod = (typeof pambenchMethods)[number];
+
+export const pambenchInspectSchema = z
+  .object({
+    path: z.string().min(1).max(4096),
+  })
+  .strict();
+
+export const pambenchRunRequestSchema = z
+  .object({
+    suite_dir: z.string().min(1).max(4096),
+    splits: z
+      .array(z.enum(pambenchSplits))
+      .min(1)
+      .max(5)
+      .default(["dev_val", "local_test", "transfer_alt"]),
+    methods: z
+      .array(z.enum(pambenchMethods))
+      .min(1)
+      .max(5)
+      .default(["das", "tea", "cf"]),
+    max_cases: z.number().int().min(1).max(300).default(24),
+    apply_usable_bandpass: z.boolean().default(true),
+    verify_checksums: z.boolean().default(true),
+    threshold_db: z.number().min(-60).max(-1).default(-12),
+    min_separation_m: z.number().min(0.0002).max(0.02).default(0.001),
+    match_tolerance_m: z.number().min(0.0002).max(0.02).default(0.002),
+    rcb_subarray: z.number().int().min(2).max(64).default(16),
+    rcb_radius: z.number().min(0).lt(1).default(0.1),
+    rcb_loading: z.number().min(1e-8).max(0.1).default(0.001),
+  })
+  .strict();
+export type PAMBenchRunRequest = z.infer<typeof pambenchRunRequestSchema>;
+
+export const pambenchImportSchema = z
+  .object({
+    suite_dir: z.string().min(1).max(4096),
+    condition_id: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/),
+    verify_checksum: z.boolean().default(true),
+    apply_bandpass_preset: z.boolean().default(true),
+  })
+  .strict();
+export type PAMBenchImportRequest = z.infer<typeof pambenchImportSchema>;
+
+export interface PAMBenchSuiteBrief {
+  suite_name: string;
+  suite_dir: string;
+  n_acquisitions: number;
+  split_counts: Record<string, number>;
+  tier: string;
+  has_hidden_gt: boolean;
+  has_reference_csv: boolean;
+}
+export interface PAMBenchAcquisitionItem {
+  condition_id: string;
+  split: string;
+  lab_id: string;
+  n_channels: number;
+  n_samples: number;
+  sampling_rate_hz: number;
+  nominal_sound_speed_m_s: number;
+  track_eligibility: string[];
+}
+export interface PAMBenchSuiteDetail {
+  suite_name: string;
+  suite_dir: string;
+  schema_version: string;
+  created_utc: string;
+  license: string;
+  fixture_notes: string;
+  lab_manifest: {
+    lab_id?: string;
+    tier?: string;
+    hardware_summary?: string;
+    notes?: string;
+  };
+  label_provenance_by_endpoint: Record<string, string>;
+  n_acquisitions: number;
+  split_counts: Record<string, number>;
+  track_b_count: number;
+  has_hidden_gt: boolean;
+  has_reference_csv: boolean;
+  reference_csv_path: string | null;
+  acquisitions: PAMBenchAcquisitionItem[];
+}
+export interface PAMBenchInspectResult {
+  identity: { id: string; version: string; status: "beta"; schema_supported: string };
+  beta_notice: string;
+  root_path: string;
+  suites: PAMBenchSuiteBrief[];
+  selected: PAMBenchSuiteDetail;
+}
+export interface PAMBenchMethodSummary {
+  method: PAMBenchMethod;
+  evaluated_cases: number;
+  eucl_err_median_mm: number | null;
+  eucl_err_p90_mm: number | null;
+  lat_err_median_mm: number | null;
+  ax_err_median_mm: number | null;
+  fwhm_lat_mm: number | null;
+  fwhm_ax_mm: number | null;
+  recall: number | null;
+  precision: number | null;
+  weak_source_recall: number | null;
+  null_far: number | null;
+  runtime_median_ms: number | null;
+}
+export interface PAMBenchStratumRow {
+  method: PAMBenchMethod;
+  stratum: string;
+  truth_count: number;
+  matched_count: number;
+  recall: number | null;
+  eucl_err_median_mm: number | null;
+  degraded: boolean;
+}
+export interface PAMBenchFailureMode {
+  method: PAMBenchMethod;
+  stratum: string;
+  recall: number | null;
+  eucl_err_median_mm: number | null;
+  explanation: string;
+}
+export interface PAMBenchReferenceRow {
+  split: string;
+  studio_method: PAMBenchMethod;
+  ref_method: string;
+  studio_eucl_err_mm: number | null;
+  ref_eucl_err_mm: number | null;
+  delta_err_mm: number | null;
+  studio_recall: number | null;
+  ref_recall: number | null;
+  studio_null_far: number | null;
+  ref_null_far: number | null;
+}
+export interface PAMBenchCaseRow {
+  condition_id: string;
+  split: string;
+  stratum: string;
+  n_sources: number;
+  snr_db: number | null;
+  dropout_fraction: number | null;
+  clipped_fraction: number | null;
+  c_nom_m_s: number | null;
+  c_true_m_s: number | null;
+  active_channels: number;
+  total_channels: number;
+  checksum_ok: boolean;
+  methods: Partial<
+    Record<
+      PAMBenchMethod,
+      {
+        status: string;
+        matched?: number;
+        total_sources?: number;
+        recall?: number | null;
+        error_mm?: number | null;
+        fwhm_lat_mm?: number | null;
+        fwhm_ax_mm?: number | null;
+        peak_to_median_db?: number | null;
+        false_alarm?: boolean;
+        reason?: string;
+      }
+    >
+  >;
+}
+export interface PAMBenchReport {
+  identity: { id: string; version: string; status: "beta"; schema_supported: string };
+  beta_notice: string;
+  suite_name: string;
+  suite_dir: string;
+  tier: string;
+  label_provenance: Record<string, string>;
+  n_cases_evaluated: number;
+  verified_checksums: number;
+  total_runtime_ms: number;
+  method_summary: PAMBenchMethodSummary[];
+  stratum_breakdown: PAMBenchStratumRow[];
+  failure_modes: PAMBenchFailureMode[];
+  error_curves: Partial<Record<PAMBenchMethod, { error_mm: number; cdf: number }[]>>;
+  separation_points: Partial<
+    Record<
+      PAMBenchMethod,
+      { separation_mm: number; axis: string; recall: number; error_mm: number }[]
+    >
+  >;
+  reference_comparison: PAMBenchReferenceRow[];
+  cases: PAMBenchCaseRow[];
+}
+export interface SpectralBandSummary {
+  band: SpectralBand;
+  label: string;
+  intervals_hz: [number, number][];
+  bin_count: number;
+  power: number;
+  share_pct: number;
+  relative_db: number | null;
+  nyquist_valid: boolean;
+  resolved_orders: number[];
+  aliased_orders: number[];
+}
+export interface SpectralIndices {
+  fundamental_to_broadband_db: number | null;
+  harmonic_to_fundamental_db: number | null;
+  ultraharmonic_to_fundamental_db: number | null;
+  subharmonic_to_fundamental_db: number | null;
+  broadband_to_total_pct: number;
+}
+export interface SpectralMapSummary {
+  band: SpectralBand;
+  method: "das" | "tea";
+  grid_n: number;
+  x_min_m: number;
+  x_max_m: number;
+  z_min_m: number;
+  z_max_m: number;
+  peak_x_m: number | null;
+  peak_z_m: number | null;
+  localization_error_m: number | null;
+  map_peak_linear: number;
+  receive_model: string;
+  runtime_ms: number;
+  warnings: string[];
+}
+export interface SpectralReport {
+  id: string;
+  version: string;
+  run_id: string;
+  signal: "raw" | "processed";
+  settings: SpectralSettings;
+  descriptive_note: string;
+  sampling_hz: number;
+  nyquist_hz: number;
+  fundamental_hz: number;
+  frequency_resolution_hz: number;
+  active_channels: number;
+  total_power: number;
+  peak_frequency_hz: number | null;
+  noise_floor_psd_db: number | null;
+  indices: SpectralIndices;
+  bands: SpectralBandSummary[];
+  spectrum: {
+    frequency_hz: number[];
+    psd_db: number[];
+    psd_linear_peak: number[];
+  };
+  map_summary: SpectralMapSummary;
+  warnings: string[];
+}
 export interface MethodInfo {
   method_id: string;
   method_version: string;
@@ -563,6 +901,23 @@ export interface DesktopAPI {
   exportBenchmark: (
     runIds: string[],
     settings: BenchmarkSettings,
+    format: "csv" | "json",
+  ) => Promise<{ path: string } | null>;
+  spectralMap: (
+    runId: string,
+    settings?: Partial<SpectralSettings>,
+  ) => Promise<BinaryArray>;
+  exportSpectral: (
+    runId: string,
+    settings: Partial<SpectralSettings>,
+    format: "csv" | "json",
+  ) => Promise<{ path: string } | null>;
+  browsePAMBench: () => Promise<PAMBenchInspectResult | null>;
+  inspectPAMBench: (dirPath: string) => Promise<PAMBenchInspectResult>;
+  runPAMBench: (req: Partial<PAMBenchRunRequest> & { suite_dir: string }) => Promise<PAMBenchReport>;
+  importPAMBenchCase: (req: PAMBenchImportRequest) => Promise<Run>;
+  exportPAMBench: (
+    req: Partial<PAMBenchRunRequest> & { suite_dir: string },
     format: "csv" | "json",
   ) => Promise<{ path: string } | null>;
   importCT: () => Promise<CTTemplate | null>;

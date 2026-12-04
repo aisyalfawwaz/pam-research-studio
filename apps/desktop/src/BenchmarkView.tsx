@@ -389,7 +389,7 @@ export function BenchmarkView({ w }: { w: Workbench }) {
           disabled={w.locked || exporting}
         />
         <p className="peak-note">
-          Threshold is relative power: 10 log10(map / map maximum). Separation
+          Threshold is relative power: 10 log₁₀(map / map maximum). Separation
           merges nearby detections; matching tolerance only assigns peaks to
           truth and never changes where peaks are found. A merged lobe cannot
           establish two resolved bubbles.
@@ -690,7 +690,7 @@ export function BenchmarkView({ w }: { w: Workbench }) {
             </div>
             {reports.map((report, i) => (
               <section key={report.run_id}>
-                <h3>
+                <h3 className="benchmark-section-title">
                   {i === 0 ? "Current" : "Reference"} · {methodLabels[selected]}{" "}
                   source detections
                 </h3>

@@ -7,6 +7,7 @@ import {
 } from "../../../packages/contracts";
 import type { Analysis, Config } from "../../../packages/contracts";
 import { ArrayEditor } from "./ArrayEditor";
+import { createNextSource } from "./arrayGeometry";
 import { ApertureMask } from "./ApertureMask";
 import { DSPControls } from "./DSPControls";
 import { selectBackend } from "../../../packages/workspace";
@@ -469,40 +470,6 @@ export function Inspector({
                   selected={selectedArray}
                   onSelect={onSelectArray}
                 />
-                <NumericProperty
-                  label="Channels"
-                  disabled={!!cfg.arrays}
-                  value={cfg.channels}
-                  min={4}
-                  max={1024}
-                  step={1}
-                  onChange={(v) => change("channels", v)}
-                />
-                {!cfg.arrays ? (
-                  <>
-                    <NumericProperty
-                      label="Pitch"
-                      disabled={!!cfg.arrays}
-                      unit="mm"
-                      value={cfg.pitch_m * 1000}
-                      min={0.05}
-                      max={2}
-                      step={0.05}
-                      onChange={(v) => change("pitch_m", v / 1000)}
-                    />
-                    <div className="read-property">
-                      <span>Aperture</span>
-                      <span>
-                        {((cfg.channels - 1) * cfg.pitch_m * 1000).toFixed(2)}{" "}
-                        mm
-                      </span>
-                    </div>
-                    <div className="read-property">
-                      <span>Array origin</span>
-                      <span>x = 0; z = 0 mm</span>
-                    </div>
-                  </>
-                ) : null}
               </Group>
               <Group title="Acquisition">
                 <NumericProperty
@@ -773,10 +740,9 @@ export function Inspector({
                   <button
                     disabled={cfg.sources.length >= 8}
                     onClick={() => {
-                      change("sources", [
-                        ...cfg.sources,
-                        { ...emitter, x_m: emitter.x_m + 0.003 },
-                      ]);
+                      const next = createNextSource(cfg, selected);
+                      if (!next) return;
+                      change("sources", [...cfg.sources, next]);
                       onSource(cfg.sources.length);
                     }}
                   >

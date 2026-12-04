@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   FolderOpen,
   Grid2X2,
   Layers,
+  Plus,
   Radio,
   Table2,
+  Trash2,
   Waves,
 } from "lucide-react";
 import { methodKeys, methodLabels } from "../../../packages/contracts";
@@ -18,7 +20,14 @@ import type {
 } from "../../../packages/contracts";
 import { LinePlot, peakValue, values } from "./plots";
 import type { Workbench } from "./useWorkbench";
-import { receiverPositions } from "./arrayGeometry";
+import {
+  MAX_ARRAYS,
+  MAX_SOURCES,
+  arrayApertureMeters,
+  arrayList,
+  receiverPositions,
+  remainingChannelBudget,
+} from "./arrayGeometry";
 import { BubbleDynamics } from "./BubbleDynamics";
 export const unitLabel = (unit?: string) => (unit || "a.u.").replace("^2", "²");
 
@@ -174,13 +183,20 @@ export function arrivalWindow(cfg: Config): [number, number] {
 }
 export function ProjectTree({
   w,
+  selectedArray = 0,
+  selectedSource = 0,
+  onArray,
   onSource,
   onMethod,
 }: {
   w: Workbench;
+  selectedArray?: number;
+  selectedSource?: number;
+  onArray?: (i: number) => void;
   onSource: (i: number) => void;
   onMethod: (method: Method) => void;
 }) {
+  const arrays = w.config ? arrayList(w.config) : [];
   return (
     <div className="project-tree" aria-label="Project contents">
       <div className="tree-root">
@@ -195,22 +211,64 @@ export function ProjectTree({
           Model
         </summary>
         <div className="tree-children">
-          <button
-            className={w.editor === "scene" ? "selected" : ""}
-            onClick={() => w.setEditor("scene")}
-          >
-            <Radio size={13} />
-            Receive array
-          </button>
-          {w.config?.sources.map((_, i) => (
-            <button key={i} onClick={() => onSource(i)}>
+          {arrays.length <= 1 ? (
+            <button
+              className={w.editor === "scene" ? "selected" : ""}
+              onClick={() => (onArray ? onArray(0) : w.setEditor("scene"))}
+            >
+              <Radio size={13} />
+              Receive array
+              {w.config ? <small>{w.config.channels} ch</small> : null}
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={() => (onArray ? onArray(selectedArray) : w.setEditor("scene"))}
+              >
+                <Radio size={13} />
+                Receive arrays
+                <small>{arrays.length}</small>
+              </button>
+              <div className="tree-methods">
+                {arrays.map((a, i) => (
+                  <button
+                    key={i}
+                    className={
+                      w.editor === "scene" && selectedArray === i
+                        ? "selected"
+                        : ""
+                    }
+                    onClick={() => (onArray ? onArray(i) : w.setEditor("scene"))}
+                  >
+                    <Radio size={11} />
+                    <span>{a.name}</span>
+                    <small>{a.elements} ch</small>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {w.config?.sources.map((s, i) => (
+            <button
+              key={i}
+              className={
+                w.editor === "scene" && selectedSource === i
+                  ? "selected-source"
+                  : ""
+              }
+              onClick={() => onSource(i)}
+            >
               <span className="source-dot" />
-              Source S{i + 1}
+              <span>Source S{i + 1}</span>
+              <small>
+                {(s.x_m * 1000).toFixed(0)},{(s.z_m * 1000).toFixed(0)}
+              </small>
             </button>
           ))}
           <button onClick={() => w.setEditor("scene")}>
             <Grid2X2 size={13} />
             Reconstruction grid
+            {w.config ? <small>{w.config.grid_n}²</small> : null}
           </button>
         </div>
       </details>
@@ -314,45 +372,208 @@ export function SourceTable({
   cfg,
   selected,
   onSelect,
+  selectedArray = 0,
+  onSelectArray,
+  onAddSource,
+  onRemoveSource,
+  onAddArray,
+  onRemoveArray,
+  disabled = false,
 }: {
   cfg: Config;
   selected: number;
   onSelect: (i: number) => void;
+  selectedArray?: number;
+  onSelectArray?: (i: number) => void;
+  onAddSource?: () => void;
+  onRemoveSource?: (i: number) => void;
+  onAddArray?: () => void;
+  onRemoveArray?: (i: number) => void;
+  disabled?: boolean;
 }) {
+  const [entityTab, setEntityTab] = useState<"sources" | "arrays">("sources");
+  const arrays = useMemo(() => arrayList(cfg), [cfg]);
+  const canAddArray =
+    !disabled &&
+    arrays.length < MAX_ARRAYS &&
+    remainingChannelBudget(cfg, arrays) >= 2;
+  const canAddSource = !disabled && cfg.sources.length < MAX_SOURCES;
+  const shapeLabel = (shape?: string) =>
+    shape === "concave"
+      ? "Concave"
+      : shape === "convex"
+        ? "Convex"
+        : shape === "custom"
+          ? "Custom"
+          : "Linear";
+
   return (
     <section className="source-list">
-      <div className="table-title">
-        Sources <span>{cfg.sources.length}</span>
+      <div className="table-title scene-entity-bar">
+        <div className="entity-tabs" role="tablist" aria-label="Scene entities">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={entityTab === "sources"}
+            onClick={() => setEntityTab("sources")}
+          >
+            {cfg.bubble ? "Microbubbles" : "Sources"}{" "}
+            <span>{cfg.sources.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={entityTab === "arrays"}
+            onClick={() => setEntityTab("arrays")}
+          >
+            Receive arrays <span>{arrays.length}</span>
+          </button>
+        </div>
+        <div className="strip-space" />
+        {entityTab === "sources" && onAddSource ? (
+          <button
+            type="button"
+            className="entity-action-btn"
+            disabled={!canAddSource}
+            onClick={onAddSource}
+          >
+            <Plus size={11} />
+            Add {cfg.bubble ? "microbubble" : "source"}
+          </button>
+        ) : null}
+        {entityTab === "arrays" && onAddArray ? (
+          <button
+            type="button"
+            className="entity-action-btn"
+            disabled={!canAddArray}
+            onClick={onAddArray}
+          >
+            <Plus size={11} />
+            Add array
+          </button>
+        ) : null}
       </div>
       <div className="source-table-scroll">
-        <table aria-label="Source coordinates">
-          <thead>
-            <tr>
-              <th>Source</th>
-              <th>x (mm)</th>
-              <th>z (mm)</th>
-              <th>Emission (µs)</th>
-              <th>Amplitude (a.u.)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {cfg.sources.map((s, i) => (
-              <tr
-                className={i === selected ? "selected-row" : ""}
-                key={i}
-                onClick={() => onSelect(i)}
-              >
-                <th>
-                  <button onClick={() => onSelect(i)}>S{i + 1}</button>
-                </th>
-                <td>{(s.x_m * 1000).toFixed(3)}</td>
-                <td>{(s.z_m * 1000).toFixed(3)}</td>
-                <td>{(s.emission_s * 1e6).toFixed(3)}</td>
-                <td>{s.amplitude.toFixed(3)}</td>
+        {entityTab === "sources" ? (
+          <table aria-label="Source coordinates">
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>x (mm)</th>
+                <th>z (mm)</th>
+                <th>Emission (µs)</th>
+                <th>Amplitude (a.u.)</th>
+                {cfg.bubble ? <th>Bubble R₀ / Drive</th> : null}
+                {onRemoveSource ? <th aria-label="Remove source" /> : null}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {cfg.sources.map((s, i) => {
+                const b = s.bubble || cfg.bubble;
+                return (
+                  <tr
+                    className={i === selected ? "selected-row" : ""}
+                    key={i}
+                    onClick={() => onSelect(i)}
+                  >
+                    <th>
+                      <button onClick={() => onSelect(i)}>S{i + 1}</button>
+                    </th>
+                    <td>{(s.x_m * 1000).toFixed(3)}</td>
+                    <td>{(s.z_m * 1000).toFixed(3)}</td>
+                    <td>{(s.emission_s * 1e6).toFixed(3)}</td>
+                    <td>{s.amplitude.toFixed(3)}</td>
+                    {cfg.bubble && b ? (
+                      <td>
+                        {(b.radius_m * 1e6).toFixed(2)} µm ·{" "}
+                        {(b.drive_pa / 1000).toFixed(0)} kPa
+                      </td>
+                    ) : null}
+                    {onRemoveSource ? (
+                      <td className="row-action-cell">
+                        <button
+                          type="button"
+                          className="row-icon-btn"
+                          disabled={disabled || cfg.sources.length <= 1}
+                          aria-label={`Remove source ${i + 1}`}
+                          title="Remove source"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveSource(i);
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <table aria-label="Receive array geometry">
+            <thead>
+              <tr>
+                <th>Array</th>
+                <th>Layout</th>
+                <th>Elements</th>
+                <th>Pitch (mm)</th>
+                <th>Aperture (mm)</th>
+                <th>Centre x (mm)</th>
+                <th>Centre z (mm)</th>
+                <th>Angle (°)</th>
+                {onRemoveArray ? <th aria-label="Remove array" /> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {arrays.map((a, i) => {
+                const startCh = arrays
+                  .slice(0, i)
+                  .reduce((sum, item) => sum + item.elements, 0);
+                return (
+                  <tr
+                    className={i === selectedArray ? "selected-row" : ""}
+                    key={i}
+                    onClick={() => onSelectArray?.(i)}
+                  >
+                    <th>
+                      <button onClick={() => onSelectArray?.(i)}>
+                        {a.name}
+                      </button>
+                    </th>
+                    <td>{shapeLabel(a.shape)}</td>
+                    <td>
+                      {a.elements} (CH {startCh}–{startCh + a.elements - 1})
+                    </td>
+                    <td>{(a.pitch_m * 1000).toFixed(3)}</td>
+                    <td>{(arrayApertureMeters(a) * 1000).toFixed(2)}</td>
+                    <td>{(a.x_m * 1000).toFixed(2)}</td>
+                    <td>{(a.z_m * 1000).toFixed(2)}</td>
+                    <td>{a.angle_deg.toFixed(1)}</td>
+                    {onRemoveArray ? (
+                      <td className="row-action-cell">
+                        <button
+                          type="button"
+                          className="row-icon-btn"
+                          disabled={disabled || arrays.length <= 1}
+                          aria-label={`Remove receive array ${i + 1}`}
+                          title="Remove array"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRemoveArray(i);
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
     </section>
   );

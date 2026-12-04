@@ -34,6 +34,11 @@ import {
   benchmarkEvaluationSchema,
   projectSessionSchema,
   reconstructSchema,
+  spectralRequestSchema,
+  spectralSettingsSchema,
+  pambenchInspectSchema,
+  pambenchRunRequestSchema,
+  pambenchImportSchema,
   uuid,
 } from "../../../packages/contracts";
 
@@ -382,8 +387,38 @@ function registerIPC() {
           "POST",
           benchmarkEvaluationSchema.parse(payload),
         );
+      case "spectral": {
+        const value = spectralRequestSchema.parse(payload);
+        return api(`/runs/${value.run_id}/spectral`, "POST", value.settings);
+      }
     }
   });
+  ipcMain.handle("pam:spectral-map", (event, id, settings) => {
+    checkSender(event);
+    const runId = uuid.parse(id);
+    const options = spectralSettingsSchema.parse(settings ?? {});
+    return api(`/runs/${runId}/spectral-map`, "POST", options, true, 2_000_000);
+  });
+  ipcMain.handle(
+    "pam:spectral-export",
+    async (event, id, settings, format) => {
+      checkSender(event);
+      const runId = uuid.parse(id);
+      const options = spectralSettingsSchema.parse(settings ?? {});
+      const extension = z.enum(["csv", "json"]).parse(format);
+      const selected = await dialog.showSaveDialog(window!, {
+        title: "Export spectral diagnostics",
+        defaultPath: `pam-spectral-${runId.slice(0, 8)}.${extension}`,
+        filters: [{ name: "PAM spectral diagnostics", extensions: [extension] }],
+      });
+      if (selected.canceled || !selected.filePath) return null;
+      return api(`/runs/${runId}/spectral-export`, "POST", {
+        path: selected.filePath,
+        format: extension,
+        settings: options,
+      });
+    },
+  );
   ipcMain.handle("pam:array", (event, id, kind, channel) => {
     checkSender(event);
     return api(
@@ -486,6 +521,55 @@ function registerIPC() {
       );
     },
   );
+  ipcMain.handle("pam:pambench-browse", async (event) => {
+    checkSender(event);
+    const selected = await dialog.showOpenDialog(window!, {
+      title: "Select PAMBench v0.1 dataset or suite directory (Beta)",
+      properties: ["openDirectory"],
+    });
+    if (selected.canceled || !selected.filePaths[0]) return null;
+    return api("/pambench/inspect", "POST", { path: selected.filePaths[0] });
+  });
+  ipcMain.handle("pam:pambench-inspect", async (event, dirPath) => {
+    checkSender(event);
+    return api(
+      "/pambench/inspect",
+      "POST",
+      pambenchInspectSchema.parse({ path: dirPath }),
+    );
+  });
+  ipcMain.handle("pam:pambench-run", async (event, req) => {
+    checkSender(event);
+    return api(
+      "/pambench/run",
+      "POST",
+      pambenchRunRequestSchema.parse(req),
+    );
+  });
+  ipcMain.handle("pam:pambench-import", async (event, req) => {
+    checkSender(event);
+    return api(
+      "/pambench/import-case",
+      "POST",
+      pambenchImportSchema.parse(req),
+    );
+  });
+  ipcMain.handle("pam:pambench-export", async (event, req, format) => {
+    checkSender(event);
+    const parsedReq = pambenchRunRequestSchema.parse(req);
+    const ext = z.enum(["csv", "json"]).parse(format);
+    const selected = await dialog.showSaveDialog(window!, {
+      title: "Export Beta PAMBench validation report",
+      defaultPath: `pambench-validation.${ext}`,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    });
+    if (selected.canceled || !selected.filePath) return null;
+    return api("/pambench/export", "POST", {
+      path: selected.filePath,
+      format: ext,
+      request: parsedReq,
+    });
+  });
 }
 
 async function startSidecar() {
@@ -623,13 +707,23 @@ app.whenReady().then(async () => {
     });
     splash.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     splash.webContents.on("will-navigate", (event) => event.preventDefault());
-    splash.once("ready-to-show", () => splash?.show());
+    let splashShownAt = 0;
+    splash.once("ready-to-show", () => {
+      splashShownAt = Date.now();
+      splash?.show();
+    });
     await splash.loadURL(
       devURL ? `${devURL}/splash.html` : "app://studio/splash.html",
     );
     await startSidecar();
     registerIPC();
     await window.loadURL(rendererURL);
+    const minSplashMs = 900;
+    if (splashShownAt > 0) {
+      const remaining = minSplashMs - (Date.now() - splashShownAt);
+      if (remaining > 0)
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+    }
     window.show();
     if (splash && !splash.isDestroyed()) splash.close();
     splash = null;

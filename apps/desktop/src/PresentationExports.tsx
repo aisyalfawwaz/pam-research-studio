@@ -16,13 +16,23 @@ export function PresentationExports({
     [mode, setMode] = useState<"bubble" | "pipeline">("bubble");
   const [preview, setPreview] = useState("");
   const captureCanvas = useRef<HTMLCanvasElement>(null);
-  useEffect(
-    () => () => {
-      if (preview) URL.revokeObjectURL(preview);
-    },
-    [preview],
-  );
+  const mountedRef = useRef(true);
+  const latestUrlRef = useRef("");
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (latestUrlRef.current) {
+        URL.revokeObjectURL(latestUrlRef.current);
+        latestUrlRef.current = "";
+      }
+    };
+  }, []);
+  useEffect(() => {
+    if (latestUrlRef.current) {
+      URL.revokeObjectURL(latestUrlRef.current);
+      latestUrlRef.current = "";
+    }
     setPreview("");
     setStatus("");
   }, [w.run?.id, w.bubbleSource]);
@@ -40,23 +50,38 @@ export function PresentationExports({
             duration,
             20,
             captureCanvas.current!,
-            setProgress,
-            (blob) => setPreview(URL.createObjectURL(blob)),
+            (value) => {
+              if (mountedRef.current) setProgress(value);
+            },
+            (blob) => {
+              const url = URL.createObjectURL(blob);
+              if (!mountedRef.current) {
+                URL.revokeObjectURL(url);
+                return;
+              }
+              if (latestUrlRef.current) URL.revokeObjectURL(latestUrlRef.current);
+              latestUrlRef.current = url;
+              setPreview(url);
+            },
           )
         : await window.pam.exportReport(w.run.id, "run", {
             roi_radius_m: 0.002,
             histogram_bins: 100,
             peaks: w.peakSettings,
           });
-      setStatus(result ? `Exported ${result.path}` : "Export cancelled");
+      if (mountedRef.current) {
+        setStatus(result ? `Exported ${result.path}` : "Export cancelled");
+      }
       if (result) w.log(`Exported research presentation: ${result.path}`);
     } catch (e) {
-      setStatus(String(e));
+      if (mountedRef.current) setStatus(String(e));
       w.log(String(e), "error");
     } finally {
-      setBusy(false);
-      onBusy(false);
-      setProgress(null);
+      if (mountedRef.current) {
+        setBusy(false);
+        onBusy(false);
+        setProgress(null);
+      }
     }
   };
   return (

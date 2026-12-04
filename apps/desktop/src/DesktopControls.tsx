@@ -140,7 +140,7 @@ export function MenuBar({
                       {item.checked ? <Check size={13} /> : null}
                     </span>
                     <span>{item.label}</span>
-                    <kbd>{item.shortcut}</kbd>
+                    {item.shortcut ? <kbd>{item.shortcut}</kbd> : null}
                   </button>
                 </div>
               ))}

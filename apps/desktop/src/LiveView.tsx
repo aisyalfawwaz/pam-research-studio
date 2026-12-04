@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Play, Pause, SkipBack, SkipForward } from "lucide-react";
 import type { Config, BinaryArray } from "../../../packages/contracts";
 import type { Workbench } from "./useWorkbench";
@@ -38,8 +38,8 @@ function Field({
   useEffect(() => {
     const o = new ResizeObserver(([entry]) =>
       setSize({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
+        width: Math.max(200, entry.contentRect.width),
+        height: Math.max(140, entry.contentRect.height),
       }),
     );
     if (ref.current) o.observe(ref.current);
@@ -156,26 +156,30 @@ function Field({
               preserveAspectRatio="none"
             />
           ) : null}
+          {(width < 170 ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((t) => (
+            <text
+              key={`x-${t}`}
+              x={left + t * width}
+              y={top + height + 16}
+              textAnchor="middle"
+            >
+              {((extent[0] + t * (extent[1] - extent[0])) * 1000).toFixed(1)}
+            </text>
+          ))}
           {[0, 0.25, 0.5, 0.75, 1].map((t) => (
-            <g key={t}>
-              <text
-                x={left + t * width}
-                y={top + height + 16}
-                textAnchor="middle"
-              >
-                {((extent[0] + t * (extent[1] - extent[0])) * 1000).toFixed(1)}
-              </text>
-              <text x={left - 5} y={top + t * height + 3} textAnchor="end">
-                {((extent[2] + t * (extent[3] - extent[2])) * 1000).toFixed(1)}
-              </text>
-            </g>
+            <text
+              key={`y-${t}`}
+              x={left - 5}
+              y={top + t * height + 3}
+              textAnchor="end"
+            >
+              {((extent[2] + t * (extent[3] - extent[2])) * 1000).toFixed(1)}
+            </text>
           ))}
           {cfg.sources.map((s, i) => (
-            <g key={i}>
+            <g key={i} className="truth-mark">
               <path
                 d={`M${x(s.x_m) - 4} ${y(s.z_m)}h8M${x(s.x_m)} ${y(s.z_m) - 4}v8`}
-                stroke="#111"
-                strokeWidth="1.4"
               />
             </g>
           ))}
@@ -200,12 +204,18 @@ function Field({
                 </rect>
               ))
             : null}
-          <text x={left + width / 2} y={size.height - 3} textAnchor="middle">
+          <text
+            x={left + width / 2}
+            y={Math.min(size.height - 4, top + height + 31)}
+            textAnchor="middle"
+            className="axis-title"
+          >
             Lateral x (mm)
           </text>
           <text
-            transform={`translate(10 ${top + height / 2}) rotate(-90)`}
+            transform={`translate(${Math.max(12, left - 40)} ${top + height / 2}) rotate(-90)`}
             textAnchor="middle"
+            className="axis-title"
           >
             Depth z (mm)
           </text>
@@ -221,6 +231,7 @@ export function LiveView({
   w: Workbench;
   onExpand: () => void;
 }) {
+  const bubbleGradId = useId().replace(/:/g, "");
   const [index, setIndex] = useState(0),
     [playing, setPlaying] = useState(false);
   const cfg = w.busy
@@ -365,7 +376,7 @@ export function LiveView({
               aria-label="Calculated bubble radius"
             >
               <defs>
-                <radialGradient id="bubble-light" cx="35%" cy="30%">
+                <radialGradient id={`${bubbleGradId}-bubble-light`} cx="35%" cy="30%">
                   <stop offset="0" stopColor="#edf8ff" />
                   <stop offset=".6" stopColor="#a8cde4" />
                   <stop offset="1" stopColor="#346d91" />
@@ -383,7 +394,7 @@ export function LiveView({
                 cx="155"
                 cy="115"
                 r={radius * radiusScale}
-                fill="url(#bubble-light)"
+                fill={`url(#${bubbleGradId}-bubble-light)`}
                 stroke="#284d64"
               />
               <line
@@ -473,7 +484,7 @@ export function LiveView({
               cfg.grid_z_max_m,
             ]}
             cfg={cfg}
-            title={`${w.run?.status === "complete" && !w.busy ? "Final PAM" : "Partial PAM"} · ${(w.busy ? w.liveFrame?.pam_method : w.method) || "DAS"}`}
+            title={`${w.run?.status === "complete" && !w.busy ? "Final PAM" : "Partial PAM"} · ${((w.busy ? w.liveFrame?.pam_method : w.method) || "DAS").toUpperCase()}`}
             completed={
               w.busy || w.run?.status !== "complete"
                 ? w.liveFrame?.computed

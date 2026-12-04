@@ -1,8 +1,18 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   Activity,
   ArrowDownToLine,
+  AudioWaveform,
   BarChart3,
+  ChevronLeft,
   ChevronRight,
   FilePlus2,
   FlaskConical,
@@ -22,6 +32,7 @@ import {
   RotateCw,
   Save,
   ScanLine,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   Sun,
@@ -32,6 +43,7 @@ import {
 } from "lucide-react";
 import { methodKeys, methodLabels } from "../../../packages/contracts";
 import type { Method } from "../../../packages/contracts";
+import { identity } from "../../../packages/branding";
 import { Inspector } from "./InstrumentControls";
 import { MenuBar, Modal, Splitter } from "./DesktopControls";
 import { LinePlot, RasterPlot, ScenePlot } from "./plots";
@@ -53,14 +65,69 @@ import {
   unitLabel,
 } from "./WorkspaceViews";
 import { useWorkbench } from "./useWorkbench";
+import type { Editor } from "./useWorkbench";
 import { WorkflowEditor } from "./WorkflowEditor";
 import { LiveView } from "./LiveView";
 import { AboutStudio } from "./AboutStudio";
 import { CTWorkspace } from "./CTWorkspace";
 import { BenchmarkView } from "./BenchmarkView";
 import { StudiesView } from "./StudiesView";
+import { SpectralView } from "./SpectralView";
+import { PAMBenchView } from "./PAMBenchView";
 import { PresentationExports } from "./PresentationExports";
 import { PeakControls, PeakResults } from "./PeakEvaluation";
+import { ErrorBoundary } from "./ErrorBoundary";
+import {
+  arrayList,
+  createNextArray,
+  createNextSource,
+} from "./arrayGeometry";
+
+function handleTablistKeyDown(event: React.KeyboardEvent<HTMLElement>) {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const tabs = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      '[role="tab"]:not(:disabled)',
+    ),
+  );
+  if (!tabs.length) return;
+  event.preventDefault();
+  const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  const nextIndex =
+    event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? tabs.length - 1
+        : event.key === "ArrowRight"
+          ? (current + 1) % tabs.length
+          : (current - 1 + tabs.length) % tabs.length;
+  const target = tabs[nextIndex];
+  target?.focus();
+  target?.click();
+}
+
+function StatusCursor({
+  editor,
+  subscribe,
+  getSnapshot,
+}: {
+  editor: Editor;
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => Cursor | null;
+}) {
+  const cursor = useSyncExternalStore(subscribe, getSnapshot);
+  if (!cursor) return null;
+  return (
+    <span className="coordinate-readout">
+      {editor === "rf"
+        ? `CH ${Math.round(cursor.x)}  t ${cursor.y.toFixed(3)} µs`
+        : `x ${cursor.x.toFixed(3)} mm  z ${cursor.y.toFixed(3)} mm`}
+      {cursor.value !== undefined
+        ? `  ${cursor.value.toExponential(3)}`
+        : ""}
+    </span>
+  );
+}
 
 const INITIAL_LAYOUT = {
   left: 214,
@@ -115,6 +182,8 @@ export default function App() {
     const immersive =
       w.editor === "live" ||
       w.editor === "ct" ||
+      w.editor === "spectral" ||
+      w.editor === "pambench" ||
       w.editor === "benchmark" ||
       w.editor === "bubble" ||
       w.editor === "studies";
@@ -155,12 +224,66 @@ export default function App() {
     [profiles, setProfiles] = useState(true),
     [tiled, setTiled] = useState(false);
   const [reset, setReset] = useState(0),
-    [selection, setSelection] = useState<[number, number] | null>(null),
-    [cursor, setCursor] = useState<Cursor | null>(null);
+    [selection, setSelection] = useState<[number, number] | null>(null);
+  const cursorRef = useRef<Cursor | null>(null);
+  const cursorListenersRef = useRef<Set<() => void>>(new Set());
+  const setCursor = useCallback((next: Cursor | null) => {
+    cursorRef.current = next;
+    cursorListenersRef.current.forEach((listener) => listener());
+  }, []);
+  const subscribeCursor = useCallback((listener: () => void) => {
+    cursorListenersRef.current.add(listener);
+    return () => {
+      cursorListenersRef.current.delete(listener);
+    };
+  }, []);
+  const getCursorSnapshot = useCallback(() => cursorRef.current, []);
+  const [winSize, setWinSize] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 1280,
+    h: typeof window !== "undefined" ? window.innerHeight : 800,
+  }));
+  useEffect(() => {
+    const onResize = () =>
+      setWinSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [tabScroll, setTabScroll] = useState({ left: false, right: false });
+  const updateTabScroll = useCallback(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    setTabScroll({
+      left: el.scrollLeft > 1,
+      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
+    });
+  }, []);
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    updateTabScroll();
+    const observer = new ResizeObserver(updateTabScroll);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [updateTabScroll, w.runs.length]);
+  useEffect(() => {
+    const activeTab = tabsRef.current?.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]',
+    );
+    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    updateTabScroll();
+  }, [w.editor, updateTabScroll]);
   const [timeView, setTimeView] = useState<"signal" | "record">("signal");
   const [spectrumView, setSpectrumView] = useState("signal");
   const cfg = w.config,
     viewCfg = w.run?.config || cfg;
+  useEffect(() => {
+    if (!cfg) return;
+    const maxArr = Math.max(0, arrayList(cfg).length - 1);
+    const maxSrc = Math.max(0, cfg.sources.length - 1);
+    if (selectedArray > maxArr) setSelectedArray(maxArr);
+    if (source > maxSrc) setSource(maxSrc);
+  }, [cfg, selectedArray, source]);
   const requiredSolvers = [
     ...(cfg?.simulation ? [{ id: "jwave", label: "j-Wave" }] : []),
     ...(cfg?.bubble ? [{ id: "jbubble", label: "jBubble" }] : []),
@@ -247,51 +370,53 @@ export default function App() {
     setSource(0);
     setCategory("model");
   };
+  const keydownRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keydownRef.current = (e: KeyboardEvent) => {
+    if (document.querySelector("dialog[open]")) return;
+    const ctrl = e.ctrlKey || e.metaKey,
+      editing =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement;
+    if (e.key === "F1") {
+      e.preventDefault();
+      setHelp(true);
+    } else if (e.key === "F7") {
+      e.preventDefault();
+      if (w.project && !w.locked) void w.runWorkflow();
+    } else if (e.key === "F5") {
+      e.preventDefault();
+      if (canSimulate) void w.simulate();
+    } else if (e.key === "F6") {
+      e.preventDefault();
+      reconstruct();
+    } else if (e.key === "Escape" && w.busy) {
+      e.preventDefault();
+      void w.cancel();
+    } else if (ctrl && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      if (!w.locked) setNewProject(true);
+    } else if (ctrl && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      if (!w.locked) void w.openProject(false);
+    } else if (ctrl && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      if (w.project && !w.locked) void w.save();
+    } else if (ctrl && e.key.toLowerCase() === "e") {
+      e.preventDefault();
+      if (canPresent) setExportOpen(true);
+    } else if (ctrl && !editing && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      if (!w.locked) e.shiftKey ? w.redo() : w.undo();
+    } else if (ctrl && !editing && e.key.toLowerCase() === "y") {
+      e.preventDefault();
+      if (!w.locked) w.redo();
+    }
+  };
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) return;
-      const ctrl = e.ctrlKey || e.metaKey,
-        editing =
-          e.target instanceof HTMLInputElement ||
-          e.target instanceof HTMLTextAreaElement;
-      if (e.key === "F1") {
-        e.preventDefault();
-        setHelp(true);
-      } else if (e.key === "F7") {
-        e.preventDefault();
-        if (w.project && !w.locked) void w.runWorkflow();
-      } else if (e.key === "F5") {
-        e.preventDefault();
-        if (canSimulate) void w.simulate();
-      } else if (e.key === "F6") {
-        e.preventDefault();
-        reconstruct();
-      } else if (e.key === "Escape" && w.busy) {
-        e.preventDefault();
-        void w.cancel();
-      } else if (ctrl && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        if (!w.locked) setNewProject(true);
-      } else if (ctrl && e.key.toLowerCase() === "o") {
-        e.preventDefault();
-        if (!w.locked) void w.openProject(false);
-      } else if (ctrl && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (w.project && !w.locked) void w.save();
-      } else if (ctrl && e.key.toLowerCase() === "e") {
-        e.preventDefault();
-        if (canPresent) setExportOpen(true);
-      } else if (ctrl && !editing && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (!w.locked) e.shiftKey ? w.redo() : w.undo();
-      } else if (ctrl && !editing && e.key.toLowerCase() === "y") {
-        e.preventDefault();
-        if (!w.locked) w.redo();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  });
+    const listener = (e: KeyboardEvent) => keydownRef.current(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
   const menus = [
     {
       label: "File",
@@ -480,6 +605,18 @@ export default function App() {
       ],
     },
   ];
+  const leftW = layout.project
+    ? Math.max(150, Math.min(layout.left, Math.floor(winSize.w * 0.24)))
+    : 0;
+  const rightW = layout.properties
+    ? Math.max(220, Math.min(layout.right, Math.floor(winSize.w * 0.32)))
+    : 0;
+  const bottomH = layout.output
+    ? Math.max(
+        100,
+        Math.min(layout.bottom, Math.floor((winSize.h - 160) * 0.38)),
+      )
+    : 0;
   return (
     <div className="instrument-shell">
       <div className="application-bar">
@@ -487,7 +624,9 @@ export default function App() {
         <span className="application-name">
           <img src="./brand/app-icon.svg" alt="" />
           PAM Research Studio
-          <span className="brand-badge">0.11</span>
+          <span className="brand-badge">
+            {identity.version.replace(/\.0$/, "")}
+          </span>
         </span>
       </div>
       <div
@@ -592,7 +731,7 @@ export default function App() {
           </button>
         </div>
         <div className="strip-space" />
-        <div className="tool-group">
+        <div className="tool-group theme-group">
           <button
             title={
               theme === "dark"
@@ -644,19 +783,23 @@ export default function App() {
               ? "Channel data"
               : w.editor === "map"
                 ? "Reconstruction"
-                : w.editor === "bubble"
-                  ? "Bubble dynamics"
-                  : w.editor === "workflow"
-                    ? "Model builder"
-                    : w.editor === "live"
-                      ? "Live simulation"
-                      : w.editor === "ct"
-                        ? "CT medium"
-                        : w.editor === "benchmark"
-                          ? "PAM benchmark"
-                          : w.editor === "studies"
-                            ? "Research studies"
-                            : "Run history"}
+                : w.editor === "spectral"
+                  ? "Spectral PAM"
+                  : w.editor === "bubble"
+                    ? "Bubble dynamics"
+                    : w.editor === "workflow"
+                      ? "Model builder"
+                      : w.editor === "live"
+                        ? "Live simulation"
+                        : w.editor === "ct"
+                          ? "CT medium"
+                          : w.editor === "benchmark"
+                            ? "PAM benchmark"
+                            : w.editor === "studies"
+                              ? "Research studies"
+                              : w.editor === "pambench"
+                                ? "PAMBench validation · Beta"
+                                : "Run history"}
         </span>
         <span
           className="location-save"
@@ -676,6 +819,82 @@ export default function App() {
               : w.draftStatus
             : "Not saved"}
         </span>
+      </div>
+      <div className="document-tabs-bar">
+        <button
+          type="button"
+          className="tab-scroll-btn"
+          aria-label="Scroll workspace tabs left"
+          disabled={!tabScroll.left}
+          onClick={() =>
+            tabsRef.current?.scrollBy({ left: -160, behavior: "smooth" })
+          }
+        >
+          <ChevronLeft size={14} />
+        </button>
+        <div
+          ref={tabsRef}
+          className="document-tabs"
+          role="tablist"
+          aria-label="Workspace views"
+          onScroll={updateTabScroll}
+          onKeyDown={handleTablistKeyDown}
+          onWheel={(e) => {
+            const el = tabsRef.current;
+            if (
+              el &&
+              el.scrollWidth > el.clientWidth &&
+              Math.abs(e.deltaY) > Math.abs(e.deltaX)
+            ) {
+              el.scrollLeft += e.deltaY;
+            }
+          }}
+        >
+          {(
+            [
+              ["scene", "Scene", Radio],
+              ["workflow", "Model builder", Workflow],
+              ["live", "Live simulation", Activity],
+              ["rf", "RF data", Waves],
+              ["bubble", "Bubble dynamics", Orbit],
+              ["ct", "CT medium", ScanLine],
+              ["map", "Reconstruction", Layers],
+              ["spectral", "Spectral", AudioWaveform],
+              ["benchmark", "Benchmark", BarChart3],
+              ["studies", "Studies", FlaskConical],
+              ["pambench", "PAMBench", ShieldCheck],
+              ["runs", "Runs", Table2],
+            ] as const
+          ).map(([key, label, Icon]) => (
+            <button
+              key={key}
+              role="tab"
+              disabled={w.pending}
+              aria-selected={w.editor === key}
+              onClick={() => w.setEditor(key)}
+            >
+              <Icon size={14} />
+              {label}
+              {key === "pambench" ? (
+                <small className="beta-tag">Beta</small>
+              ) : null}
+              {key === "runs" && w.runs.length ? (
+                <small>{w.runs.length}</small>
+              ) : null}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          className="tab-scroll-btn"
+          aria-label="Scroll workspace tabs right"
+          disabled={!tabScroll.right}
+          onClick={() =>
+            tabsRef.current?.scrollBy({ left: 160, behavior: "smooth" })
+          }
+        >
+          <ChevronRight size={14} />
+        </button>
       </div>
       {simulationHint ? (
         <div className="simulation-hint" role="status">
@@ -707,8 +926,8 @@ export default function App() {
       <div
         className="desktop-grid"
         style={{
-          gridTemplateColumns: `${layout.project ? layout.left : 0}px ${layout.project ? 4 : 0}px minmax(280px,1fr) ${layout.properties ? 4 : 0}px ${layout.properties ? layout.right : 0}px`,
-          gridTemplateRows: `minmax(180px,1fr) ${layout.output ? 4 : 0}px ${layout.output ? layout.bottom : 0}px`,
+          gridTemplateColumns: `${leftW}px ${layout.project ? 4 : 0}px minmax(220px,1fr) ${layout.properties ? 4 : 0}px ${rightW}px`,
+          gridTemplateRows: `minmax(180px,1fr) ${layout.output ? 4 : 0}px ${bottomH}px`,
         }}
       >
         {layout.project ? (
@@ -724,10 +943,23 @@ export default function App() {
             </div>
             <ProjectTree
               w={w}
+              selectedArray={selectedArray}
+              selectedSource={source}
+              onArray={(i) => {
+                setSelectedArray(i);
+                setCategory("model");
+                setLayout((v) => ({ ...v, properties: true }));
+                setParameterFocus((v) => ({
+                  kind: "probe",
+                  token: v.token + 1,
+                }));
+                w.setEditor("scene");
+              }}
               onSource={(i) => {
                 setSource(i);
                 setSourceFocus((v) => v + 1);
                 setCategory("model");
+                setLayout((v) => ({ ...v, properties: true }));
                 w.setEditor("scene");
               }}
               onMethod={showMethod}
@@ -764,50 +996,25 @@ export default function App() {
           />
         ) : null}
         <main className="editor-dock" aria-label="Scientific workspace">
-          <div
-            className="document-tabs"
-            role="tablist"
-            aria-label="Workspace views"
-          >
-            {(
-              [
-                ["scene", "Scene", Radio],
-                ["workflow", "Model builder", Workflow],
-                ["live", "Live simulation", Activity],
-                ["rf", "RF data", Waves],
-                ["bubble", "Bubble dynamics", Orbit],
-                ["ct", "CT medium", ScanLine],
-                ["map", "Reconstruction", Layers],
-                ["benchmark", "Benchmark", BarChart3],
-                ["studies", "Studies", FlaskConical],
-                ["runs", "Runs", Table2],
-              ] as const
-            ).map(([key, label, Icon]) => (
-              <button
-                key={key}
-                role="tab"
-                disabled={w.pending}
-                aria-selected={w.editor === key}
-                onClick={() => w.setEditor(key)}
-              >
-                <Icon size={14} />
-                {label}
-                {key === "runs" && w.runs.length ? (
-                  <small>{w.runs.length}</small>
-                ) : null}
-              </button>
-            ))}
-          </div>
           {cfg && w.editor === "scene" ? (
-            <div className="scene-workspace">
+            <ErrorBoundary label="Scene CAD workspace">
+              <div className="scene-workspace">
               <div className="editor-strip">
                 <strong>Scene model</strong>
                 <span>Draft</span>
                 <div className="strip-space" />
                 <span>
-                  {cfg.sources.length} source
-                  {cfg.sources.length === 1 ? "" : "s"} · {cfg.channels}{" "}
-                  receivers
+                  {cfg.sources.length}{" "}
+                  {cfg.bubble
+                    ? cfg.sources.length === 1
+                      ? "microbubble"
+                      : "microbubbles"
+                    : cfg.sources.length === 1
+                      ? "source"
+                      : "sources"}{" "}
+                  · {arrayList(cfg).length}{" "}
+                  {arrayList(cfg).length === 1 ? "array" : "arrays"} ·{" "}
+                  {cfg.channels} ch
                 </span>
                 <button
                   title="Edit model properties"
@@ -844,40 +1051,114 @@ export default function App() {
               <SourceTable
                 cfg={cfg}
                 selected={source}
+                selectedArray={selectedArray}
+                disabled={w.locked}
                 onSelect={(i) => {
                   setSource(i);
+                  setSourceFocus((v) => v + 1);
                   properties("model");
                 }}
+                onSelectArray={(i) => {
+                  setSelectedArray(i);
+                  setCategory("model");
+                  setLayout((v) => ({ ...v, properties: true }));
+                  setParameterFocus((v) => ({
+                    kind: "probe",
+                    token: v.token + 1,
+                  }));
+                }}
+                onAddSource={() => {
+                  const next = createNextSource(cfg, source);
+                  if (!next) return;
+                  w.editConfig({ ...cfg, sources: [...cfg.sources, next] });
+                  setSource(cfg.sources.length);
+                  setSourceFocus((v) => v + 1);
+                }}
+                onRemoveSource={(i) => {
+                  if (cfg.sources.length <= 1) return;
+                  w.editConfig({
+                    ...cfg,
+                    sources: cfg.sources.filter((_, idx) => idx !== i),
+                  });
+                  setSource((prev) =>
+                    Math.max(0, Math.min(prev, cfg.sources.length - 2)),
+                  );
+                }}
+                onAddArray={() => {
+                  const existing = arrayList(cfg);
+                  const next = createNextArray(cfg, existing, 0);
+                  if (!next) return;
+                  const updated = [...existing, next];
+                  w.editConfig({
+                    ...cfg,
+                    arrays: updated,
+                    channels: updated.reduce((s, a) => s + a.elements, 0),
+                    pitch_m: updated[0]?.pitch_m ?? cfg.pitch_m,
+                    active_channels: null,
+                    receiver_offsets_m: undefined,
+                  });
+                  setSelectedArray(existing.length);
+                  setCategory("model");
+                  setLayout((v) => ({ ...v, properties: true }));
+                  setParameterFocus((v) => ({
+                    kind: "probe",
+                    token: v.token + 1,
+                  }));
+                }}
+                onRemoveArray={(i) => {
+                  const existing = arrayList(cfg);
+                  if (existing.length <= 1) return;
+                  const updated = existing.filter((_, idx) => idx !== i);
+                  w.editConfig({
+                    ...cfg,
+                    arrays: updated,
+                    channels: updated.reduce((s, a) => s + a.elements, 0),
+                    pitch_m: updated[0]?.pitch_m ?? cfg.pitch_m,
+                    active_channels: null,
+                    receiver_offsets_m: undefined,
+                  });
+                  setSelectedArray((prev) =>
+                    Math.max(0, Math.min(prev, updated.length - 1)),
+                  );
+                }}
               />
-            </div>
+              </div>
+            </ErrorBoundary>
           ) : null}
           {w.editor === "bubble" ? (
-            <BubbleView
-              trace={w.bubbleTrace}
-              run={w.run}
-              sourceIndex={w.bubbleSource}
-              onSource={w.setBubbleSource}
-            />
+            <ErrorBoundary label="Bubble dynamics">
+              <BubbleView
+                trace={w.bubbleTrace}
+                run={w.run}
+                sourceIndex={w.bubbleSource}
+                onSource={w.setBubbleSource}
+              />
+            </ErrorBoundary>
           ) : null}
           {w.editor === "studies" ? (
-            <StudiesView key={w.project?.project_id || "none"} w={w} />
+            <ErrorBoundary label="Research studies">
+              <StudiesView key={w.project?.project_id || "none"} w={w} />
+            </ErrorBoundary>
           ) : null}
           {w.editor === "ct" ? (
-            <CTWorkspace
-              w={w}
-              onScene={() => w.setEditor("scene")}
-              onExpand={() =>
-                setLayout((v) => ({
-                  ...v,
-                  project: false,
-                  properties: false,
-                  output: false,
-                }))
-              }
-            />
+            <ErrorBoundary label="CT medium">
+              <CTWorkspace
+                w={w}
+                onScene={() => w.setEditor("scene")}
+                onExpand={() =>
+                  setLayout((v) => ({
+                    ...v,
+                    project: false,
+                    properties: false,
+                    output: false,
+                  }))
+                }
+              />
+            </ErrorBoundary>
           ) : null}
           {w.editor === "workflow" ? (
-            <WorkflowEditor
+            <ErrorBoundary label="Model builder">
+              <WorkflowEditor
               w={w}
               onInspect={(kind) => {
                 if (kind === "ct") {
@@ -909,24 +1190,28 @@ export default function App() {
                   output: false,
                 }))
               }
-            />
+              />
+            </ErrorBoundary>
           ) : null}
           {w.editor === "live" ? (
-            <LiveView
-              w={w}
-              onExpand={() =>
-                setLayout((v) => ({
-                  ...v,
-                  project: false,
-                  properties: false,
-                  output: false,
-                }))
-              }
-            />
+            <ErrorBoundary label="Live simulation">
+              <LiveView
+                w={w}
+                onExpand={() =>
+                  setLayout((v) => ({
+                    ...v,
+                    project: false,
+                    properties: false,
+                    output: false,
+                  }))
+                }
+              />
+            </ErrorBoundary>
           ) : null}
           {w.editor === "rf" ? (
-            w.run && w.rf && viewCfg ? (
-              <div className="rf-workspace">
+            <ErrorBoundary label="RF data">
+              {w.run && w.rf && viewCfg ? (
+                <div className="rf-workspace">
                 <div className="editor-strip">
                   <strong>RF · {runLabel(w.run.id, w.runs)}</strong>
                   <span>
@@ -1110,11 +1395,13 @@ export default function App() {
                     : undefined
                 }
               />
-            )
+            )}
+            </ErrorBoundary>
           ) : null}
           {w.editor === "map" ? (
-            w.run?.metrics && viewCfg && available.length ? (
-              <div className="map-workspace">
+            <ErrorBoundary label="Reconstruction">
+              {w.run?.metrics && viewCfg && available.length ? (
+                <div className="map-workspace">
                 <div className="editor-strip result-strip">
                   <strong>{runLabel(w.run.id, w.runs)}</strong>
                   <div
@@ -1353,17 +1640,34 @@ export default function App() {
                     : undefined
                 }
               />
-            )
+            )}
+            </ErrorBoundary>
+          ) : null}
+          {w.editor === "spectral" ? (
+            <ErrorBoundary label="Spectral PAM">
+              <SpectralView w={w} onCursor={setCursor} />
+            </ErrorBoundary>
           ) : null}
           {w.editor === "runs" ? (
-            <RunTable
-              runs={w.runs}
-              current={w.run?.id}
-              locked={w.locked}
-              select={(id) => void w.selectRun(id)}
-            />
+            <ErrorBoundary label="Run history">
+              <RunTable
+                runs={w.runs}
+                current={w.run?.id}
+                locked={w.locked}
+                select={(id) => void w.selectRun(id)}
+              />
+            </ErrorBoundary>
           ) : null}
-          {w.editor === "benchmark" ? <BenchmarkView w={w} /> : null}
+          {w.editor === "benchmark" ? (
+            <ErrorBoundary label="PAM benchmark">
+              <BenchmarkView w={w} />
+            </ErrorBoundary>
+          ) : null}
+          {w.editor === "pambench" ? (
+            <ErrorBoundary label="PAMBench validation">
+              <PAMBenchView w={w} />
+            </ErrorBoundary>
+          ) : null}
           {!cfg ? (
             <EmptyView title="Connecting to calculation engine…" />
           ) : null}
@@ -1418,32 +1722,35 @@ export default function App() {
         ) : null}
         {layout.output ? (
           <section className="output-dock" aria-label="Output panel">
-            <div
-              className="output-tabs"
-              role="tablist"
-              aria-label="Output tabs"
-            >
-              <button
-                role="tab"
-                aria-selected={output === "messages"}
-                onClick={() => setOutput("messages")}
+            <div className="output-tabs">
+              <div
+                className="output-tablist"
+                role="tablist"
+                aria-label="Output tabs"
+                onKeyDown={handleTablistKeyDown}
               >
-                Messages <small>{w.messages.length}</small>
-              </button>
-              <button
-                role="tab"
-                aria-selected={output === "measurements"}
-                onClick={() => setOutput("measurements")}
-              >
-                Measurements
-              </button>
-              <button
-                role="tab"
-                aria-selected={output === "info"}
-                onClick={() => setOutput("info")}
-              >
-                Run info
-              </button>
+                <button
+                  role="tab"
+                  aria-selected={output === "messages"}
+                  onClick={() => setOutput("messages")}
+                >
+                  Messages <small>{w.messages.length}</small>
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={output === "measurements"}
+                  onClick={() => setOutput("measurements")}
+                >
+                  Measurements
+                </button>
+                <button
+                  role="tab"
+                  aria-selected={output === "info"}
+                  onClick={() => setOutput("info")}
+                >
+                  Run info
+                </button>
+              </div>
               <div className="strip-space" />
               {output === "messages" ? (
                 <button
@@ -1513,18 +1820,13 @@ export default function App() {
           </>
         ) : null}
         <span className="status-divider" />
-        <span>{w.project?.name || "No project"}</span>
+        <span className="status-project">{w.project?.name || "No project"}</span>
         <div className="strip-space" />
-        {cursor ? (
-          <span className="coordinate-readout">
-            {w.editor === "rf"
-              ? `CH ${Math.round(cursor.x)}  t ${cursor.y.toFixed(3)} µs`
-              : `x ${cursor.x.toFixed(3)} mm  z ${cursor.y.toFixed(3)} mm`}
-            {cursor.value !== undefined
-              ? `  ${cursor.value.toExponential(3)}`
-              : ""}
-          </span>
-        ) : null}
+        <StatusCursor
+          editor={w.editor}
+          subscribe={subscribeCursor}
+          getSnapshot={getCursorSnapshot}
+        />
         <span className="status-divider" />
         <span className="status-pill">
           {(w.editor === "scene" ? cfg : viewCfg)?.coupling

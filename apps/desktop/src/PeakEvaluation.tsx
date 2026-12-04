@@ -111,92 +111,96 @@ export function PeakResults({
           source.
         </p>
         <div className="peak-tables">
-          <table
-            className="research-table"
-            aria-label="Per-source localization matches"
-          >
-            <thead>
-              <tr>
-                <th>Truth</th>
-                <th>x / z (mm)</th>
-                <th>Detection</th>
-                <th>Detected x / z (mm)</th>
-                <th>Error (mm)</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {evaluation.truth.map((t) => {
-                const p =
-                  t.peak_index == null ? null : evaluation.peaks[t.peak_index];
-                return (
-                  <tr key={t.source_index}>
-                    <th>S{t.source_index + 1}</th>
+          <div className="benchmark-table-scroll">
+            <table
+              className="research-table"
+              aria-label="Per-source localization matches"
+            >
+              <thead>
+                <tr>
+                  <th>Truth</th>
+                  <th>x / z (mm)</th>
+                  <th>Detection</th>
+                  <th>Detected x / z (mm)</th>
+                  <th>Error (mm)</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evaluation.truth.map((t) => {
+                  const p =
+                    t.peak_index == null ? null : evaluation.peaks[t.peak_index];
+                  return (
+                    <tr key={t.source_index}>
+                      <th>S{t.source_index + 1}</th>
+                      <td>
+                        {fmt(t.x_m, 1000)} / {fmt(t.z_m, 1000)}
+                      </td>
+                      <td>{p ? `P${p.index + 1}` : "—"}</td>
+                      <td>
+                        {p ? `${fmt(p.x_m, 1000)} / ${fmt(p.z_m, 1000)}` : "—"}
+                      </td>
+                      <td>{fmt(t.error_m, 1000)}</td>
+                      <td>
+                        <span
+                          className={`status-chip ${
+                            t.status === "matched"
+                              ? "status-ok"
+                              : t.status === "outside_map"
+                                ? "status-warn"
+                                : "status-err"
+                          }`}
+                        >
+                          {t.status === "outside_map"
+                            ? "Outside map"
+                            : t.status === "matched"
+                              ? "Matched"
+                              : "Missed"}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="benchmark-table-scroll">
+            <table className="research-table" aria-label="Detected local peaks">
+              <thead>
+                <tr>
+                  <th>Peak</th>
+                  <th>x / z (mm)</th>
+                  <th>Power (dB)</th>
+                  <th>Match</th>
+                  <th>Boundary</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evaluation.peaks.map((p) => (
+                  <tr key={p.index}>
+                    <th>P{p.index + 1}</th>
                     <td>
-                      {fmt(t.x_m, 1000)} / {fmt(t.z_m, 1000)}
+                      {fmt(p.x_m, 1000)} / {fmt(p.z_m, 1000)}
                     </td>
-                    <td>{p ? `P${p.index + 1}` : "—"}</td>
+                    <td>{fmt(p.relative_db)}</td>
                     <td>
-                      {p ? `${fmt(p.x_m, 1000)} / ${fmt(p.z_m, 1000)}` : "—"}
+                      {p.source_index == null
+                        ? "Unmatched"
+                        : `S${p.source_index + 1}`}
                     </td>
-                    <td>{fmt(t.error_m, 1000)}</td>
-                    <td>
-                      <span
-                        className={`status-chip ${
-                          t.status === "matched"
-                            ? "status-ok"
-                            : t.status === "outside_map"
-                              ? "status-warn"
-                              : "status-err"
-                        }`}
-                      >
-                        {t.status === "outside_map"
-                          ? "Outside map"
-                          : t.status === "matched"
-                            ? "Matched"
-                            : "Missed"}
-                      </span>
+                    <td>{p.boundary ? "Yes" : "—"}</td>
+                  </tr>
+                ))}
+                {!evaluation.peaks.length ? (
+                  <tr>
+                    <td colSpan={5}>
+                      No distinct peak above the current threshold.
                     </td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          <table className="research-table" aria-label="Detected local peaks">
-            <thead>
-              <tr>
-                <th>Peak</th>
-                <th>x / z (mm)</th>
-                <th>Power (dB)</th>
-                <th>Match</th>
-                <th>Boundary</th>
-              </tr>
-            </thead>
-            <tbody>
-              {evaluation.peaks.map((p) => (
-                <tr key={p.index}>
-                  <th>P{p.index + 1}</th>
-                  <td>
-                    {fmt(p.x_m, 1000)} / {fmt(p.z_m, 1000)}
-                  </td>
-                  <td>{fmt(p.relative_db)}</td>
-                  <td>
-                    {p.source_index == null
-                      ? "Unmatched"
-                      : `S${p.source_index + 1}`}
-                  </td>
-                  <td>{p.boundary ? "Yes" : "—"}</td>
-                </tr>
-              ))}
-              {!evaluation.peaks.length ? (
-                <tr>
-                  <td colSpan={5}>
-                    No distinct peak above the current threshold.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
         </div>
         {evaluation.notes.map((note) => (
           <p key={note} className="peak-note">

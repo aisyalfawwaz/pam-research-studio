@@ -26,6 +26,22 @@ from .models import (
     RunRequest,
     StrictModel,
 )
+from .pambench_validation import (
+    PAMBenchExportRequest,
+    PAMBenchImportRequest,
+    PAMBenchInspectRequest,
+    PAMBenchRunRequest,
+    import_pambench_case,
+    inspect_pambench_path,
+    pambench_csv,
+    run_pambench_validation,
+)
+from .spectral import (
+    SpectralSettings,
+    analyze_run_spectral,
+    reconstruct_spectral_map,
+    spectral_csv,
+)
 from .storage import Project
 from .studies import Studies, StudyRequest, plan_study, study_csv
 
@@ -79,8 +95,20 @@ def create_app(token: str):
             return Response(status_code=401)
         if request.headers.get("origin"):
             return Response(status_code=403)
-        if int(request.headers.get("content-length", "0")) > 65536:
-            return Response(status_code=413)
+        raw_length = request.headers.get("content-length")
+        if raw_length is not None:
+            try:
+                content_length = int(raw_length)
+            except ValueError:
+                return Response(status_code=400)
+            if content_length < 0:
+                return Response(status_code=400)
+            if content_length > 65536:
+                return Response(status_code=413)
+        if request.method in ("POST", "PUT"):
+            body_bytes = await request.body()
+            if len(body_bytes) > 65536:
+                return Response(status_code=413)
         return await call_next(request)
 
     @app.exception_handler(ValueError)
@@ -462,25 +490,111 @@ def create_app(token: str):
         if channel >= cfg.channels:
             raise ValueError("Channel out of range")
         target = Path(body.path)
+        temp = target.with_name(target.name + "." + secrets.token_hex(8) + ".tmp")
         if target.suffix.lower() == ".csv":
             trace = project().array(
                 str(run_id), "trace_processed" if signal == "processed" else "trace", channel
             )
-            np.savetxt(
-                target,
-                trace,
-                delimiter=",",
-                header="time_s,conditioned_amplitude_au"
-                if signal == "processed"
-                else "time_s,amplitude_au",
-                comments="",
-            )
+            try:
+                np.savetxt(
+                    temp,
+                    trace,
+                    delimiter=",",
+                    header="time_s,conditioned_amplitude_au"
+                    if signal == "processed"
+                    else "time_s,amplitude_au",
+                    comments="",
+                )
+                os.replace(temp, target)
+            finally:
+                temp.unlink(missing_ok=True)
         elif target.suffix.lower() == ".h5":
             if not body.include_raw:
                 raise ValueError("Raw-data inclusion is required")
-            shutil.copyfile(project().file(str(run_id)), target)
+            try:
+                shutil.copyfile(project().file(str(run_id)), temp)
+                os.replace(temp, target)
+            finally:
+                temp.unlink(missing_ok=True)
         else:
             raise ValueError("Choose .csv for selected channel or .h5 for full arrays")
+        return {"path": str(target)}
+
+    @app.post("/runs/{run_id}/spectral")
+    def run_spectral(run_id: UUID, body: SpectralSettings):
+        return analyze_run_spectral(project(), str(run_id), body)
+
+    @app.post("/runs/{run_id}/spectral-map")
+    def run_spectral_map(run_id: UUID, body: SpectralSettings):
+        image, _ = reconstruct_spectral_map(project(), str(run_id), body)
+        value = image.astype("<f4")
+        return Response(
+            value.tobytes(),
+            media_type="application/octet-stream",
+            headers={"X-Array-Shape": json.dumps(list(value.shape)), "X-Array-Dtype": "float32-le"},
+        )
+
+    class SpectralExport(StrictModel):
+        path: str = Field(min_length=1, max_length=4096)
+        format: Literal["csv", "json"]
+        settings: SpectralSettings = Field(default_factory=SpectralSettings)
+
+    @app.post("/runs/{run_id}/spectral-export")
+    def export_spectral(run_id: UUID, body: SpectralExport):
+        from pathlib import Path
+
+        report = analyze_run_spectral(project(), str(run_id), body.settings)
+        target = Path(body.path)
+        if target.suffix.lower() != "." + body.format:
+            raise ValueError("Spectral filename must match the selected CSV/JSON format")
+        content = (
+            spectral_csv(report)
+            if body.format == "csv"
+            else json.dumps(report, indent=2, allow_nan=False)
+        )
+        temporary = target.with_name(target.name + "." + secrets.token_hex(8) + ".tmp")
+        try:
+            temporary.write_text(content, encoding="utf-8")
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return {"path": str(target)}
+
+    @app.post("/pambench/inspect")
+    def pambench_inspect(body: PAMBenchInspectRequest):
+        return inspect_pambench_path(body.path)
+
+    @app.post("/pambench/run")
+    def pambench_run(body: PAMBenchRunRequest):
+        if jobs.busy():
+            raise ValueError("Wait for the active simulation/reconstruction before running PAMBench validation")
+        return run_pambench_validation(body)
+
+    @app.post("/pambench/import-case")
+    def pambench_import(body: PAMBenchImportRequest):
+        if jobs.busy():
+            raise ValueError("Wait for the active job before importing a PAMBench case")
+        return import_pambench_case(project(), body)
+
+    @app.post("/pambench/export")
+    def pambench_export(body: PAMBenchExportRequest):
+        from pathlib import Path
+
+        report = run_pambench_validation(body.request)
+        target = Path(body.path)
+        if target.suffix.lower() != "." + body.format:
+            raise ValueError("PAMBench export filename must match CSV/JSON format")
+        content = (
+            pambench_csv(report)
+            if body.format == "csv"
+            else json.dumps(report, indent=2, allow_nan=False)
+        )
+        temporary = target.with_name(target.name + "." + secrets.token_hex(8) + ".tmp")
+        try:
+            temporary.write_text(content, encoding="utf-8")
+            os.replace(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
         return {"path": str(target)}
 
     return app

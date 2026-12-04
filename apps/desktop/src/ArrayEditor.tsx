@@ -1,7 +1,19 @@
 import { useState } from "react";
+import { Compass, Copy, Plus, Trash2 } from "lucide-react";
 import { NumericProperty } from "./InstrumentControls";
-import { arrayList, fitElements, localElements } from "./arrayGeometry";
+import {
+  MAX_ARRAYS,
+  aimAngleAtPoint,
+  arrayApertureMeters,
+  arrayList,
+  createNextArray,
+  fitElements,
+  localElements,
+  maxChannelLimit,
+  remainingChannelBudget,
+} from "./arrayGeometry";
 import type { ArrayModel } from "./arrayGeometry";
+import { computeAcousticArrayPhysics } from "./sceneGeometry";
 import type { Config } from "../../../packages/contracts";
 
 function CoordinateTable({
@@ -99,6 +111,7 @@ function CoordinateTable({
     </div>
   );
 }
+
 export function ArrayEditor({
   cfg,
   onChange,
@@ -113,7 +126,13 @@ export function ArrayEditor({
   const arrays = arrayList(cfg),
     index = Math.min(selected, arrays.length - 1),
     a = arrays[index];
-  const maxElements = 1024 - (cfg.channels - a.elements);
+  const channelCap = maxChannelLimit(cfg);
+  const usedChannels = arrays.reduce((sum, item) => sum + item.elements, 0);
+  const remaining = remainingChannelBudget(cfg, arrays);
+  const maxElements = Math.max(
+    a.elements,
+    channelCap - (usedChannels - a.elements),
+  );
   const isCustom = a.shape === "custom";
   const curved = a.radius_m !== undefined;
   const local = localElements(a);
@@ -121,8 +140,11 @@ export function ArrayEditor({
     ([x, z]) => Math.abs(x) <= 0.15 && Math.abs(z) <= 0.15,
   );
   const preview = fitElements(local, 180, 42);
+  const roiCenterX = (cfg.grid_x_min_m + cfg.grid_x_max_m) / 2;
+  const roiCenterZ = (cfg.grid_z_min_m + cfg.grid_z_max_m) / 2;
+
   const commit = (next: ArrayModel[]) => {
-    const channels = next.reduce((sum, a) => sum + a.elements, 0);
+    const channels = next.reduce((sum, item) => sum + item.elements, 0);
     const changed =
       next.length !== arrays.length ||
       next.some((array, i) => array.elements !== arrays[i]?.elements);
@@ -130,34 +152,79 @@ export function ArrayEditor({
       ...cfg,
       arrays: next,
       channels,
+      pitch_m: next[0]?.pitch_m ?? cfg.pitch_m,
       active_channels: changed ? null : cfg.active_channels,
       receiver_offsets_m: changed ? undefined : cfg.receiver_offsets_m,
     });
   };
+
   const edit = (patch: Partial<ArrayModel>) =>
-    commit(arrays.map((a, i) => (i === index ? { ...a, ...patch } : a)));
+    commit(
+      arrays.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    );
+
+  const canAddArray = arrays.length < MAX_ARRAYS && remaining >= 2;
+  const maxArrays = Math.min(
+    MAX_ARRAYS,
+    arrays.length + Math.floor(remaining / 2),
+  );
+
+  const addMatchingArray = (templateIdx: number) => {
+    const created = createNextArray(cfg, arrays, templateIdx);
+    if (!created) return;
+    commit([...arrays, created]);
+    onSelect(arrays.length);
+  };
+
+  const channelOffset = arrays
+    .slice(0, index)
+    .reduce((sum, item) => sum + item.elements, 0);
+  const physics = computeAcousticArrayPhysics(cfg, index, 0);
+  const riskLabel =
+    physics.gratingLobeRisk === "safe"
+      ? "≤ 0.5λ OK"
+      : physics.gratingLobeRisk === "marginal"
+        ? "Marginal"
+        : "Grating lobes";
+  const riskStyle =
+    physics.gratingLobeRisk === "safe"
+      ? {
+          color: "var(--success)",
+          background: "var(--success-bg)",
+          borderColor: "var(--success-border)",
+        }
+      : physics.gratingLobeRisk === "marginal"
+        ? {
+            color: "var(--warning)",
+            background: "var(--warning-bg)",
+            borderColor: "var(--warning-border)",
+          }
+        : {
+            color: "var(--error)",
+            background: "var(--error-bg)",
+            borderColor: "var(--error-border)",
+          };
+
   return (
     <div className="array-editor">
       <NumericProperty
         label="Number of arrays"
         value={arrays.length}
         min={1}
-        max={Math.min(8, arrays.length + Math.floor((1024 - cfg.channels) / 8))}
+        max={maxArrays}
         step={1}
         onChange={(v) => {
-          if (!Number.isInteger(v)) return;
+          if (!Number.isInteger(v) || v < 1 || v > maxArrays) return;
           const next = arrays.slice(0, v);
-          while (next.length < v)
-            next.push({
-              name: `Array ${next.length + 1}`,
-              elements: 8,
-              pitch_m: 0.0003,
-              x_m: 0.01,
-              z_m: 0.005 + next.length * 0.003,
-              angle_deg: 90,
-            });
+          while (next.length < v) {
+            const created = createNextArray(cfg, next, 0);
+            if (!created) break;
+            next.push(created);
+          }
           commit(next);
-          onSelect(0);
+          onSelect(
+            v > arrays.length ? next.length - 1 : Math.min(index, next.length - 1),
+          );
         }}
       />
       <div className="select-property property-row">
@@ -167,40 +234,39 @@ export function ArrayEditor({
           value={index}
           onChange={(e) => onSelect(Number(e.target.value))}
         >
-          {arrays.map((a, i) => (
+          {arrays.map((item, i) => (
             <option key={i} value={i}>
-              {a.name}
+              {item.name} · {item.elements} ch ·{" "}
+              {(arrayApertureMeters(item) * 1000).toFixed(1)} mm
             </option>
           ))}
         </select>
       </div>
       <div className="property-actions">
         <button
-          disabled={arrays.length >= 8 || cfg.channels + 8 > 1024}
-          onClick={() => {
-            commit([
-              ...arrays,
-              {
-                name: `Array ${arrays.length + 1}`,
-                elements: 8,
-                pitch_m: 0.0003,
-                x_m: 0.01,
-                z_m: 0.005 + arrays.length * 0.003,
-                angle_deg: 90,
-              },
-            ]);
-            onSelect(arrays.length);
-          }}
+          disabled={!canAddArray}
+          title="Add a proportionally matched receive array around the ROI"
+          onClick={() => addMatchingArray(0)}
         >
+          <Plus size={12} />
           Add array
+        </button>
+        <button
+          disabled={!canAddArray}
+          title="Duplicate the selected receive array geometry"
+          onClick={() => addMatchingArray(index)}
+        >
+          <Copy size={12} />
+          Duplicate
         </button>
         <button
           disabled={arrays.length === 1}
           onClick={() => {
             commit(arrays.filter((_, i) => i !== index));
-            onSelect(0);
+            onSelect(Math.max(0, index - 1));
           }}
         >
+          <Trash2 size={12} />
           Remove array
         </button>
       </div>
@@ -261,12 +327,15 @@ export function ArrayEditor({
                 key={i}
                 cx={x}
                 cy={z}
-                r={preview.length > 80 ? 0.8 : 2}
+                r={preview.length > 80 ? 0.9 : 2.1}
               />
             ))}
           </g>
         </svg>
-        <span>{a.elements} elements · local x–z</span>
+        <span>
+          {a.elements} elements · local x–z · CH {channelOffset}–
+          {channelOffset + a.elements - 1}
+        </span>
       </div>
       {isCustom ? (
         <CoordinateTable
@@ -291,7 +360,7 @@ export function ArrayEditor({
                 : maxElements,
             )}
             step={1}
-            onChange={(v) => edit({ elements: v })}
+            onChange={(v) => edit({ elements: Math.round(v) })}
           />
           <NumericProperty
             label="Array pitch"
@@ -346,6 +415,35 @@ export function ArrayEditor({
         step={5}
         onChange={(v) => edit({ angle_deg: v })}
       />
+      <div className="pose-presets" role="group" aria-label="Quick array orientation">
+        {[
+          [0, "0°"],
+          [90, "90°"],
+          [-90, "−90°"],
+          [180, "180°"],
+        ].map(([deg, label]) => (
+          <button
+            key={deg}
+            type="button"
+            aria-pressed={Math.abs(a.angle_deg - Number(deg)) < 0.05}
+            onClick={() => edit({ angle_deg: Number(deg) })}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          title="Aim array receive face toward the ROI centre"
+          onClick={() =>
+            edit({
+              angle_deg: aimAngleAtPoint(a.x_m, a.z_m, roiCenterX, roiCenterZ),
+            })
+          }
+        >
+          <Compass size={11} />
+          Aim ROI
+        </button>
+      </div>
       <div className="read-property">
         <span>{curved ? "End-to-end chord" : "Local x span"}</span>
         <span>
@@ -374,13 +472,95 @@ export function ArrayEditor({
       <div className="read-property">
         <span>Layout</span>
         <span>
-          {arrays.length} arrays · {cfg.channels} channels
+          {arrays.length} {arrays.length === 1 ? "array" : "arrays"} ·{" "}
+          {usedChannels}/{channelCap} ch
         </span>
       </div>
+      <div
+        className="physics-telemetry"
+        style={{
+          margin: "8px 0 4px",
+          padding: "7px 9px",
+          border: "1px solid var(--soft-line)",
+          borderRadius: "var(--radius-sm)",
+          background: "var(--well)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "baseline",
+            marginBottom: "4px",
+            fontSize: "10.5px",
+            fontWeight: 600,
+            color: "var(--text-secondary)",
+          }}
+        >
+          <span>Acoustic physics</span>
+          <span
+            style={{
+              fontFamily: "var(--mono)",
+              fontSize: "9.5px",
+              fontWeight: 500,
+              color: "var(--muted)",
+            }}
+          >
+            c={cfg.sound_speed_m_s} m/s · {(cfg.frequency_hz / 1e6).toFixed(2)} MHz
+          </span>
+        </div>
+        <div className="read-property">
+          <span>Wavelength λ</span>
+          <span>{physics.wavelengthMm.toFixed(2)} mm</span>
+        </div>
+        <div className="read-property">
+          <span>Pitch / λ</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+            <span>{physics.pitchOverLambda.toFixed(2)}λ</span>
+            <span
+              className="physics-risk"
+              data-risk={physics.gratingLobeRisk}
+              style={{
+                ...riskStyle,
+                border: "1px solid",
+                borderRadius: "99px",
+                padding: "0 5px",
+                fontSize: "9.5px",
+                fontWeight: 600,
+                lineHeight: "15px",
+              }}
+            >
+              {riskLabel}
+            </span>
+          </span>
+        </div>
+        <div className="read-property">
+          <span>Fresnel z_F · F#</span>
+          <span>
+            {physics.fresnelDistanceMm.toFixed(1)} mm · F# {physics.fNumber.toFixed(2)}
+          </span>
+        </div>
+        <div className="read-property">
+          <span>Diffraction Δx × Δz</span>
+          <span>
+            {physics.lateralResolutionMm.toFixed(2)} ×{" "}
+            {physics.axialResolutionMm.toFixed(2)} mm
+          </span>
+        </div>
+        <div
+          style={{
+            marginTop: "3px",
+            fontSize: "9.5px",
+            color: "var(--muted)",
+            lineHeight: 1.35,
+          }}
+        >
+          Homogeneous medium estimate at d = {physics.targetDistanceMm.toFixed(1)} mm.
+        </div>
+      </div>
       <p className="property-note">
-        Drag the array in Scene to position it. Positive angle rotates toward
-        +z. Concave edges bend toward local +z. The model uses passive point
-        receivers, with up to 1024 channels across all arrays.
+        Drag any array or its rotation handle in Scene. Positive angle rotates
+        toward +z; the arrow indicates the receive facing direction.
       </p>
     </div>
   );

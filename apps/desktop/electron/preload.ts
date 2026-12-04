@@ -9,6 +9,17 @@ const api: DesktopAPI = {
     ipcRenderer.invoke("pam:study-export", id, format),
   exportBenchmark: (runIds, settings, format) =>
     ipcRenderer.invoke("pam:benchmark-export", runIds, settings, format),
+  spectralMap: (runId, settings) =>
+    ipcRenderer.invoke("pam:spectral-map", runId, settings),
+  exportSpectral: (runId, settings, format) =>
+    ipcRenderer.invoke("pam:spectral-export", runId, settings, format),
+  browsePAMBench: () => ipcRenderer.invoke("pam:pambench-browse"),
+  inspectPAMBench: (dirPath) =>
+    ipcRenderer.invoke("pam:pambench-inspect", dirPath),
+  runPAMBench: (req) => ipcRenderer.invoke("pam:pambench-run", req),
+  importPAMBenchCase: (req) => ipcRenderer.invoke("pam:pambench-import", req),
+  exportPAMBench: (req, format) =>
+    ipcRenderer.invoke("pam:pambench-export", req, format),
   importCT: () => ipcRenderer.invoke("pam:ct-import"),
   ctArray: (config) => ipcRenderer.invoke("pam:ct-array", config),
   request: (action, payload) =>

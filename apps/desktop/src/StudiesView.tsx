@@ -54,7 +54,7 @@ function Histogram({ values, label }: { values: number[]; label: string }) {
   return (
     <section className="study-histogram">
       <header className="plot-heading">
-        <strong>Trial distribution</strong>
+        <span>Trial distribution</span>
         <small>{values.length} defined observations</small>
       </header>
       <svg
@@ -551,6 +551,7 @@ export function StudiesView({ w }: { w: Workbench }) {
           {record &&
           (record.status === "failed" || record.status === "interrupted") ? (
             <button
+              className="study-resume-btn"
               disabled={w.locked || localBusy}
               onClick={() => void run(true)}
             >
@@ -648,49 +649,51 @@ export function StudiesView({ w }: { w: Workbench }) {
               {record.kind === "uncertainty" && record.summary?.methods ? (
                 <>
                   <h3>Trial uncertainty · {methodLabels[chosen]}</h3>
-                  <table
-                    className="research-table"
-                    aria-label="Uncertainty statistics"
-                  >
-                    <thead>
-                      <tr>
-                        <th>Metric</th>
-                        <th>Valid / total</th>
-                        <th>Mean</th>
-                        <th>SD</th>
-                        <th>95% mean CI · bootstrap</th>
-                        <th>Central 95% of trials</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {metrics.map((m) => {
-                        const s = record.summary!.methods?.[chosen]?.[m[0]];
-                        return (
-                          <tr key={m[0]}>
-                            <td>
-                              {m[1]} {m[2]}
-                            </td>
-                            <td>
-                              {s?.valid || 0} / {s?.total || record.total}
-                            </td>
-                            <td>{numeric(s?.mean, m[3])}</td>
-                            <td>{numeric(s?.sample_sd, m[3])}</td>
-                            <td>
-                              {s?.mean_ci95
-                                ?.map((v) => numeric(v, m[3]))
-                                .join(" … ") ||
-                                "Unavailable · fewer than 8 defined trials"}
-                            </td>
-                            <td>
-                              {s?.empirical_interval95
-                                ?.map((v) => numeric(v, m[3]))
-                                .join(" … ") || "—"}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  <div className="benchmark-table-scroll">
+                    <table
+                      className="research-table"
+                      aria-label="Uncertainty statistics"
+                    >
+                      <thead>
+                        <tr>
+                          <th>Metric</th>
+                          <th>Valid / total</th>
+                          <th>Mean</th>
+                          <th>SD</th>
+                          <th>95% mean CI · bootstrap</th>
+                          <th>Central 95% of trials</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {metrics.map((m) => {
+                          const s = record.summary!.methods?.[chosen]?.[m[0]];
+                          return (
+                            <tr key={m[0]}>
+                              <td>
+                                {m[1]} {m[2]}
+                              </td>
+                              <td>
+                                {s?.valid || 0} / {s?.total || record.total}
+                              </td>
+                              <td>{numeric(s?.mean, m[3])}</td>
+                              <td>{numeric(s?.sample_sd, m[3])}</td>
+                              <td>
+                                {s?.mean_ci95
+                                  ?.map((v) => numeric(v, m[3]))
+                                  .join(" … ") ||
+                                  "Unavailable · fewer than 8 defined trials"}
+                              </td>
+                              <td>
+                                {s?.empirical_interval95
+                                  ?.map((v) => numeric(v, m[3]))
+                                  .join(" … ") || "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                   {record.summary.notes?.map((n) => (
                     <p className="study-note" key={n}>
                       {n}
@@ -706,84 +709,90 @@ export function StudiesView({ w }: { w: Workbench }) {
                     threshold {record.request.relative_tolerance * 100}%.{" "}
                     {record.summary.note}
                   </p>
-                  <table
-                    className="research-table"
-                    aria-label="Convergence errors"
-                  >
-                    <thead>
-                      <tr>
-                        <th>Parameter · SI</th>
-                        <th>RF relative L2</th>
-                        <th>{methodLabels[chosen]} map relative L2</th>
-                        <th>Run</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {record.summary.cases.map((c) => (
-                        <tr key={c.run_id}>
-                          <td>{c.value}</td>
-                          <td>{numeric(c.rf_relative_l2)}</td>
-                          <td>{numeric(c.map_relative_l2[chosen])}</td>
-                          <td>{c.run_id.slice(0, 8)}</td>
+                  <div className="benchmark-table-scroll">
+                    <table
+                      className="research-table"
+                      aria-label="Convergence errors"
+                    >
+                      <thead>
+                        <tr>
+                          <th>Parameter · SI</th>
+                          <th>RF relative L2</th>
+                          <th>{methodLabels[chosen]} map relative L2</th>
+                          <th>Run</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {record.summary.cases.map((c) => (
+                          <tr key={c.run_id}>
+                            <td>{c.value}</td>
+                            <td>{numeric(c.rf_relative_l2)}</td>
+                            <td>{numeric(c.map_relative_l2[chosen])}</td>
+                            <td>{c.run_id.slice(0, 8)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </>
               ) : null}
               <h3>Case records</h3>
-              <table className="research-table" aria-label="Study cases">
-                <thead>
-                  <tr>
-                    <th>Case</th>
-                    <th>Parameters · SI</th>
-                    <th>Status</th>
-                    <th>
-                      {metricInfo[1]} {metricInfo[2]}
-                    </th>
-                    <th>Inspect</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {record.cases.map((c) => (
-                    <tr key={c.index}>
-                      <td>{c.index + 1}</td>
-                      <td>
-                        <code>
-                          {Object.entries(c.parameters)
-                            .map(
-                              ([k, v]) =>
-                                `${k}=${k === "seed" || k === "trial" ? v : Number(v.toPrecision(6))}`,
-                            )
-                            .join("; ")}
-                        </code>
-                      </td>
-                      <td>
-                        {c.status}
-                        {c.error ? <small>{c.error}</small> : null}
-                      </td>
-                      <td>
-                        {numeric(
-                          c.report?.methods[chosen]?.[metric],
-                          metricInfo[3],
-                        )}
-                      </td>
-                      <td>
-                        <button
-                          disabled={
-                            !c.run_id || c.status !== "complete" || w.locked
-                          }
-                          onClick={() =>
-                            void w.selectRun(c.run_id!, "benchmark")
-                          }
-                        >
-                          PAM / benchmark
-                        </button>
-                      </td>
+              <div className="benchmark-table-scroll">
+                <table className="research-table" aria-label="Study cases">
+                  <thead>
+                    <tr>
+                      <th>Case</th>
+                      <th>Parameters · SI</th>
+                      <th>Status</th>
+                      <th>
+                        {metricInfo[1]} {metricInfo[2]}
+                      </th>
+                      <th>Inspect</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {record.cases.map((c) => (
+                      <tr key={c.index}>
+                        <td>{c.index + 1}</td>
+                        <td>
+                          <code>
+                            {Object.entries(c.parameters)
+                              .map(
+                                ([k, v]) =>
+                                  `${k}=${k === "seed" || k === "trial" ? v : Number(v.toPrecision(6))}`,
+                              )
+                              .join("; ")}
+                          </code>
+                        </td>
+                        <td>
+                          <span className="status-chip" data-status={c.status}>
+                            {c.status}
+                          </span>
+                          {c.error ? <small>{c.error}</small> : null}
+                        </td>
+                        <td>
+                          {numeric(
+                            c.report?.methods[chosen]?.[metric],
+                            metricInfo[3],
+                          )}
+                        </td>
+                        <td>
+                          <button
+                            disabled={
+                              !c.run_id || c.status !== "complete" || w.locked
+                            }
+                            onClick={() =>
+                              void w.selectRun(c.run_id!, "benchmark")
+                            }
+                          >
+                            PAM / benchmark
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </>
           )}
         </section>

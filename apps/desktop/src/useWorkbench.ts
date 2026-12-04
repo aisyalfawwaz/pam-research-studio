@@ -42,6 +42,8 @@ export type Editor =
   | "scene"
   | "rf"
   | "map"
+  | "spectral"
+  | "pambench"
   | "runs"
   | "bubble"
   | "ct"
@@ -155,7 +157,7 @@ export function useWorkbench() {
           if (active) setPeakReport(report);
         })
         .catch((e) => {
-          if (active) setError(String(e));
+          if (active) setError(describe(e));
         });
     }, 200);
     return () => {
@@ -742,6 +744,11 @@ export function useWorkbench() {
       setJob(await request<Job>("cancel"));
       log("Cancellation requested.", "warning");
     });
+  const refreshRuns = useCallback(async () => {
+    const list = await request<RunSummary[]>("runs");
+    setRuns(list);
+    return list;
+  }, []);
   const activateRun = useCallback((value: Run, view?: Editor) => {
     setRun((previous) => (previous?.id === value.id ? previous : value));
     if (view) setEditor(view);
@@ -830,6 +837,34 @@ export function useWorkbench() {
       active = false;
     };
   }, [run, bubbleSource, log]);
+  const beginGesture = useCallback(() => {
+    gesture.current = { active: true, recorded: false };
+  }, []);
+  const endGesture = useCallback(() => {
+    gesture.current.active = false;
+  }, []);
+  const runConfigKey = useMemo(
+    () => (run ? stableJSON(run.config) : ""),
+    [run],
+  );
+  const runCaptureKey = useMemo(
+    () => (run ? stableJSON(captureConfig(run.config)) : ""),
+    [run],
+  );
+  const draftConfigKey = useMemo(
+    () => (config ? stableJSON(config) : ""),
+    [config],
+  );
+  const draftCaptureKey = useMemo(
+    () => (config ? stableJSON(captureConfig(config)) : ""),
+    [config],
+  );
+  const draftDiffers = !!config && !!run && draftConfigKey !== runConfigKey;
+  const captureChanged = !!config && !!run && draftCaptureKey !== runCaptureKey;
+  const analysisDiffers = useMemo(
+    () => !!storedAnalysis && !sameAnalysis(analysis, storedAnalysis),
+    [storedAnalysis, analysis],
+  );
   return {
     peakSettings,
     setPeakSettings,
@@ -858,12 +893,8 @@ export function useWorkbench() {
     updateConfig,
     editConfig,
     editAnalysis,
-    beginGesture: () => {
-      gesture.current = { active: true, recorded: false };
-    },
-    endGesture: () => {
-      gesture.current.active = false;
-    },
+    beginGesture,
+    endGesture,
     analysis,
     setAnalysis,
     registry,
@@ -904,20 +935,15 @@ export function useWorkbench() {
     reconstruct,
     cancel,
     selectRun,
+    refreshRuns,
     activateRun,
     exportBundle,
     importBundle,
     exportRF,
     loadRunConfig,
-    draftDiffers:
-      !!config && !!run && stableJSON(config) !== stableJSON(run.config),
-    captureChanged:
-      !!config &&
-      !!run &&
-      stableJSON(captureConfig(config)) !==
-        stableJSON(captureConfig(run.config)),
-    analysisDiffers:
-      !!storedAnalysis && !sameAnalysis(analysis, storedAnalysis),
+    draftDiffers,
+    captureChanged,
+    analysisDiffers,
   };
 }
 export type Workbench = ReturnType<typeof useWorkbench>;

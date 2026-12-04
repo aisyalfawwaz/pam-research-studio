@@ -41,10 +41,10 @@ function BubbleSection({
   );
   const color =
     regime === "Shell rupture regime"
-      ? "#c16b27"
+      ? "var(--regime-rupture)"
       : regime === "Buckled regime"
-        ? "#6656a6"
-        : "#22799a";
+        ? "var(--regime-buckled)"
+        : "var(--regime-elastic)";
   const moving =
     Math.abs(frame.velocity_m_s) > Math.max(1e-9, curve.maxVelocity_m_s * 1e-4);
   const arrowLength =
@@ -375,8 +375,8 @@ function BubblePlayback({ curve, run }: { curve: BubbleTrajectory; run: Run }) {
           aria-label="Bubble motion and shell state"
         >
           <header className="plot-heading">
-            <strong>Calculated bubble motion</strong>
-            <span>{motion}</span>
+            <span>Calculated bubble motion</span>
+            <small>{motion}</small>
           </header>
           <BubbleSection curve={curve} frame={frame} run={run} law={law} />
           <dl className="bubble-instant-values">

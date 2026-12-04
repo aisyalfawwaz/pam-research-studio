@@ -36,10 +36,12 @@ def fwhm(axis, profile, peak_index):
         high += 1
     if profile[low] >= half or profile[high] >= half:
         return None
-    left = axis[low] + (half - profile[low]) / (profile[low + 1] - profile[low]) * (
-        axis[low + 1] - axis[low]
-    )
-    right = axis[high - 1] + (half - profile[high - 1]) / (profile[high] - profile[high - 1]) * (
+    d_left = profile[low + 1] - profile[low]
+    d_right = profile[high] - profile[high - 1]
+    if abs(d_left) < 1e-30 or abs(d_right) < 1e-30:
+        return None
+    left = axis[low] + (half - profile[low]) / d_left * (axis[low + 1] - axis[low])
+    right = axis[high - 1] + (half - profile[high - 1]) / d_right * (
         axis[high] - axis[high - 1]
     )
     return float(right - left)
