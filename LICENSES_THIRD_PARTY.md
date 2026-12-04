@@ -1,6 +1,6 @@
 # Dependency provenance and attribution
 
-Review date: 2026-11-11. Original project code has no selected redistribution license pending owner/institutional decision. Optional j-Wave and jbubble packages are now installed unmodified in isolated environments. No third-party scientific source is vendored or translated into the repository. Dependencies retain their licenses and authorship.
+Review date: 2026-12-04. Original project code is licensed under the MIT License (see [LICENSE](LICENSE)). Optional j-Wave and jbubble packages are installed unmodified in isolated environments. No third-party scientific source is vendored or translated into the repository. Dependencies retain their licenses and authorship.
 
 ## Installed baseline
 

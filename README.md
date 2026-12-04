@@ -63,3 +63,7 @@ pnpm test:e2e
 The coupled model uses one-way, spherical bubble dynamics and two-dimensional fluid acoustics. CT experiments use HU-derived acoustic properties, with an optional straight-ray delay approximation. The included benchmarks evaluate simulated data for research and education. See the [method definitions](docs/scientific-methods/reference.md), [peak evaluation](docs/PEAK_DETECTION.md), [CT and receive filtering](docs/DSP_AND_CT.md), and [parameter studies](docs/RESEARCH_STUDIES.md) for assumptions and reproducible examples.
 
 Scientific methods and upstream libraries are credited in the [third-party notices](LICENSES_THIRD_PARTY.md) and the exported bibliographies. Software citation metadata is in [CITATION.cff](CITATION.cff).
+
+## License
+
+Original project code is licensed under the [MIT License](LICENSE).
